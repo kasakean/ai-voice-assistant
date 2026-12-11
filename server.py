@@ -28,11 +28,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Menyimpan 10 riwayat obrolan terakhir agar AI nyambung saat diajak ngobrol
+riwayat_obrolan = []
+
 class CommandRequest(BaseModel):
     prompt: str
 
 def cari_youtube_id(query: str):
-    # Metode 1: Ambil langsung videoId dari halaman hasil pencarian YouTube (cepat & anti-blokir)
     try:
         encoded = urllib.parse.quote_plus(query)
         url = f"https://www.youtube.com/results?search_query={encoded}"
@@ -43,13 +45,11 @@ def cari_youtube_id(query: str):
         html = urllib.request.urlopen(req, timeout=8).read().decode('utf-8', errors='ignore')
         video_ids = re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
         if video_ids:
-            # Hilangkan duplikat dengan tetap menjaga urutan teratas
             unique_ids = list(dict.fromkeys(video_ids))
             return unique_ids[0], query.title()
     except Exception as e:
         print("Error YouTube Scraper:", e)
 
-    # Metode 2: Fallback yt-dlp
     ydl_opts = {'quiet': True, 'extract_flat': True, 'default_search': 'ytsearch1'}
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -83,13 +83,19 @@ def download_file(filename: str):
 
 @app.post("/execute")
 def execute_command(req: CommandRequest):
+    global riwayat_obrolan
+
     instruksi_sistem = """
-    Kamu adalah KEAN, asisten AI pintar bergaya futuristik yang mengontrol layar utama (HUD viewport).
-    Analisis perintah pengguna dan kembalikan HANYA JSON valid:
+    Kamu adalah KEAN, asisten AI pintar yang ramah, cerdas, dan natural seperti di film sci-fi.
+    Kamu bisa melakukan DUA hal utama:
+    1. Menjawab pertanyaan, berdiskusi, memberi ide, menjelaskan sesuatu, atau mengobrol santai secara langsung lewat suara.
+    2. Mengontrol layar utama (HUD) untuk memutar YouTube, mencari artikel web, atau membuat file Excel, PowerPoint, dan PDF.
+
+    Kembalikan HANYA JSON valid dengan format:
     {
-      "action": "play_youtube" | "pause_youtube" | "resume_youtube" | "search_web" | "make_excel" | "make_ppt" | "make_pdf" | "clear_screen" | "chat",
-      "query": "kata kunci pencarian atau topik dokumen",
-      "reply": "kalimat balasan singkat, cerdas, elegan, dan natural dalam bahasa Indonesia untuk diucapkan ke pengguna",
+      "action": "chat" | "play_youtube" | "pause_youtube" | "resume_youtube" | "search_web" | "make_excel" | "make_ppt" | "make_pdf" | "clear_screen",
+      "query": "kata kunci jika butuh pencarian/media/dokumen",
+      "reply": "jawaban lengkap namun ringkas (2-4 kalimat natural) dalam bahasa Indonesia yang enak didengar saat dibacakan suara (hindari simbol markdown seperti ** atau # di dalam reply)",
       "doc_data": {
         "title": "Judul dokumen",
         "rows": [{"Kolom1": "Isi1", "Kolom2": "Isi2"}],
@@ -98,29 +104,36 @@ def execute_command(req: CommandRequest):
       }
     }
 
-    Aturan:
-    - "play_youtube": jika pengguna ingin memutar lagu, musik, cover lagu, podcast, atau video YouTube apapun.
-    - "pause_youtube": jika pengguna menyuruh jeda, pause, atau stop sementara video yang sedang diputar di layar.
-    - "resume_youtube": jika pengguna menyuruh lanjutkan atau play lagi video yang sedang dijeda.
-    - "search_web": jika pengguna ingin mencari informasi, berita, tutorial, atau browsing sesuatu di layar.
-    - "clear_screen": jika pengguna menyuruh menutup atau membersihkan layar utama.
-    - "make_excel" / "make_ppt" / "make_pdf": jika pengguna meminta pembuatan dokumen tersebut, isi doc_data dengan materi lengkap.
-    - "chat": jika pengguna hanya mengobrol atau bertanya langsung tanpa membuka media/dokumen.
+    Aturan pemilihan action:
+    - "chat": WAJIB pilih ini jika pengguna bertanya ("apa itu...", "kenapa...", "siapa...", "gimana cara...", "jelaskan...", "menurutmu..."), meminta saran/ide, atau sekadar menyapa dan mengobrol. Jawab pertanyaannya langsung dengan informatif di field "reply"!
+    - "play_youtube": HANYA jika pengguna menyuruh memutar lagu, musik, atau video YouTube.
+    - "pause_youtube" / "resume_youtube": jika pengguna menyuruh jeda atau lanjutkan video.
+    - "search_web": HANYA jika pengguna secara eksplisit menyuruh membuka/mencari daftar link berita atau website di layar.
+    - "make_excel" / "make_ppt" / "make_pdf": jika pengguna menyuruh membuat file dokumen tersebut.
+    - "clear_screen": jika pengguna menyuruh menutup atau membersihkan layar.
     """
 
+    # Susun konteks riwayat percakapan terakhir agar bisa ngobrol nyambung
+    konteks_chat = ""
+    if riwayat_obrolan:
+        konteks_chat = "Riwayat percakapan sebelumnya:\n" + "\n".join(riwayat_obrolan[-6:]) + "\n\n"
+    prompt_lengkap = f"{konteks_chat}User sekarang: {req.prompt}"
+
+    # Daftar model resmi Gemini API yang stabil & cepat
     daftar_model = [
-        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
-        "gemini-3-flash-preview",
+        "gemini-2.0-flash",
         "gemini-2.5-pro"
     ]
     
     response = None
+    error_terakhir = ""
     for nama_model in daftar_model:
         try:
             response = client.models.generate_content(
                 model=nama_model,
-                contents=req.prompt,
+                contents=prompt_lengkap,
                 config=types.GenerateContentConfig(
                     system_instruction=instruksi_sistem,
                     response_mime_type="application/json"
@@ -128,10 +141,11 @@ def execute_command(req: CommandRequest):
             )
             break
         except Exception as e:
+            error_terakhir = str(e)
             print(f"[ERROR GEMINI - {nama_model}]: {e}")
             continue
 
-    # FALLBACK LOKAL
+    # FALLBACK PINTAR: Jika API Gemini terkena limit kuota / API Key bermasalah
     if not response:
         teks = req.prompt.lower()
         if any(k in teks for k in ["jeda", "pause", "stop"]):
@@ -153,24 +167,33 @@ def execute_command(req: CommandRequest):
                 "video_title": video_title,
                 "reply": f"Memutar {video_title or kata_kunci} di layar utama."
             }
-        elif "cari" in teks:
-            kata_kunci = teks.replace("tolong", "").replace("carikan", "").replace("cari", "").strip()
+        else:
+            # Jika pengguna bertanya tapi Gemini API gagal, cari jawabannya lewat DuckDuckGo!
+            hasil_cari = cari_web(req.prompt)
+            if hasil_cari:
+                ringkasan = hasil_cari[0].get("body", "")
+                return {
+                    "action": "chat",
+                    "query": req.prompt,
+                    "reply": f"Berdasarkan informasi yang saya temukan: {ringkasan}"
+                }
             return {
-                "action": "search_web",
-                "query": kata_kunci,
-                "search_results": cari_web(kata_kunci),
-                "reply": f"Menampilkan hasil pencarian untuk {kata_kunci}."
+                "action": "chat",
+                "query": "",
+                "reply": f"Koneksi ke otak AI terkendala. Detail error: {error_terakhir[:80]}"
             }
-        return {
-            "action": "chat",
-            "query": "",
-            "reply": "Sistem inti sedang sibuk, silakan ulangi beberapa saat lagi."
-        }
 
     hasil = json.loads(response.text)
-    action = hasil.get("action")
+    action = hasil.get("action", "chat")
     query = hasil.get("query", "")
+    reply = hasil.get("reply", "")
     doc_data = hasil.get("doc_data", {})
+
+    # Simpan ke memori percakapan
+    riwayat_obrolan.append(f"User: {req.prompt}")
+    riwayat_obrolan.append(f"KEAN: {reply}")
+    if len(riwayat_obrolan) > 12:
+        riwayat_obrolan = riwayat_obrolan[-12:]
 
     if action == "play_youtube":
         video_id, video_title = cari_youtube_id(query)
