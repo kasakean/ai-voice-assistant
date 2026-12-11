@@ -86,7 +86,13 @@ def execute_command(req: CommandRequest):
     - "chat": jika pengguna hanya mengobrol atau bertanya langsung tanpa membuka media/dokumen.
     """
 
-    daftar_model = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3-flash-preview"]
+    daftar_model = [
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-2.5-pro"
+    ]
+    
     response = None
     for nama_model in daftar_model:
         try:
@@ -99,11 +105,52 @@ def execute_command(req: CommandRequest):
                 )
             )
             break
-        except Exception:
+        except Exception as e:
+            print(f"[ERROR GEMINI - {nama_model}]: {e}")
             continue
 
+    # FALLBACK LOKAL: Jika semua API Gemini sibuk/error, tetap jalankan perintah dasar secara otomatis
     if not response:
-        return {"action": "chat", "query": "", "reply": "Maaf, semua server AI sedang padat. Coba sebentar lagi."}
+        teks = req.prompt.lower()
+        
+        if any(k in teks for k in ["jeda", "pause", "stop"]):
+            return {"action": "pause_youtube", "query": "", "reply": "Video dijeda."}
+            
+        elif any(k in teks for k in ["lanjut", "resume", "play lagi"]):
+            return {"action": "resume_youtube", "query": "", "reply": "Melanjutkan video."}
+            
+        elif any(k in teks for k in ["bersihkan layar", "tutup layar", "hapus layar"]):
+            return {"action": "clear_screen", "query": "", "reply": "Layar utama dibersihkan."}
+            
+        elif any(k in teks for k in ["putar", "youtube", "lagu", "musik", "video"]):
+            kata_kunci = teks
+            for kata in ["tolong", "putarkan", "putar", "lagu", "video", "youtube", "di"]:
+                kata_kunci = kata_kunci.replace(kata, "")
+            kata_kunci = " ".join(kata_kunci.split())
+            
+            video_id, video_title = cari_youtube_id(kata_kunci)
+            return {
+                "action": "play_youtube",
+                "query": kata_kunci,
+                "video_id": video_id,
+                "video_title": video_title,
+                "reply": f"Memutar {video_title or kata_kunci} di layar utama."
+            }
+            
+        elif "cari" in teks:
+            kata_kunci = teks.replace("tolong", "").replace("carikan", "").replace("cari", "").strip()
+            return {
+                "action": "search_web",
+                "query": kata_kunci,
+                "search_results": cari_web(kata_kunci),
+                "reply": f"Menampilkan hasil pencarian untuk {kata_kunci}."
+            }
+
+        return {
+            "action": "chat",
+            "query": "",
+            "reply": "Maaf, koneksi ke otak Gemini sedang terganggu. Cek log terminal untuk detailnya."
+        }
 
     hasil = json.loads(response.text)
     action = hasil.get("action")
