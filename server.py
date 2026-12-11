@@ -22,7 +22,17 @@ from duckduckgo_search import DDGS
 load_dotenv()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 # Timeout 20 detik per panggilan agar server tidak menggantung (proxy Codespaces bisa memutus koneksi)
-client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(timeout=20000)) if GEMINI_API_KEY else None
+# Key berawalan "AQ." adalah Vertex AI Express Mode API Key sehingga perlu vertexai=True
+is_vertex_key = GEMINI_API_KEY.startswith("AQ.")
+client = (
+    genai.Client(
+        vertexai=is_vertex_key,
+        api_key=GEMINI_API_KEY,
+        http_options=types.HttpOptions(timeout=20000),
+    )
+    if GEMINI_API_KEY
+    else None
+)
 
 app = FastAPI()
 
@@ -192,7 +202,7 @@ def _fast_local_command(prompt_text: str):
         return {"action": "chat", "query": "", "reply": reply}
 
     # Identitas & obrolan ringan
-    if re.search(r"\b(siapa kamu|kamu siapa|nama kamu|siapa namamu|namamu siapa|kenalkan diri)\b", teks_polos):
+    if re.search(r"\b(siapa kamu|kamu siapa|nama kamu|siapa namamu|namamu siapa|kenalkan diri|tentang dirimu|tentang kamu)\b", teks_polos):
         reply = "Nama saya KEAN, asisten suara AI Anda. Kita bisa ngobrol santai, tanya jawab apa saja, atau saya bantu putar YouTube, cari info web, dan buat dokumen."
         _simpan_riwayat(prompt_text, reply)
         return {"action": "chat", "query": "", "reply": reply}
