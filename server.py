@@ -139,6 +139,35 @@ def _call_gemini_rest(model_name: str, system_instruction: str, history_turns: l
         data = json.loads(resp.read().decode("utf-8"))
         return data["candidates"][0]["content"]["parts"][0]["text"]
 
+_model_cache = []
+
+def _get_daftar_model() -> list:
+    """Urutan model: GEMINI_MODEL dari .env (jika ada), lalu model terbaru, lalu hasil auto-deteksi dari API."""
+    global _model_cache
+    if _model_cache:
+        return _model_cache
+
+    daftar = []
+    model_env = os.getenv("GEMINI_MODEL", "").strip()
+    if model_env:
+        daftar.append(model_env)
+    daftar += ["gemini-3.8-flash", "gemini-flash-latest", "gemini-flash-lite-latest"]
+
+    # Auto-deteksi model "flash" yang benar-benar tersedia untuk API key ini
+    if client is not None:
+        try:
+            for m in client.models.list():
+                nama = (getattr(m, "name", "") or "").replace("models/", "")
+                actions = getattr(m, "supported_actions", None) or []
+                if "flash" in nama and (not actions or "generateContent" in actions):
+                    daftar.append(nama)
+        except Exception as e:
+            print("[INFO] Gagal auto-deteksi daftar model:", e)
+
+    _model_cache = list(dict.fromkeys(daftar))
+    print("[INFO] Urutan model Gemini:", _model_cache[:8])
+    return _model_cache
+
 def _parse_gemini_json(raw_text: str) -> dict:
     """Parse JSON response from Gemini, stripping markdown fences if present."""
     cleaned = (raw_text or "").strip()
@@ -341,12 +370,7 @@ def execute_command(req: CommandRequest):
     )
 
     # Daftar model resmi Gemini API yang stabil & cepat
-    daftar_model = [
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash",
-        "gemini-2.5-pro"
-    ]
+    daftar_model = _get_daftar_model()[:8]
 
     global last_gemini_error
     response_text = None
