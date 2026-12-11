@@ -1,13 +1,23 @@
+import os
+import json
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from google import genai
+from google.genai import types
 import pandas as pd
 from pptx import Presentation
 from fpdf import FPDF
+import yt_dlp
+from duckduckgo_search import DDGS
+
+load_dotenv()
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 app = FastAPI()
 
-# Izinkan ekstensi Chrome mengakses server lokal ini
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -18,39 +28,140 @@ app.add_middleware(
 class CommandRequest(BaseModel):
     prompt: str
 
+def cari_youtube_id(query: str):
+    ydl_opts = {'quiet': True, 'extract_flat': True, 'default_search': 'ytsearch1'}
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(query, download=False)
+            if 'entries' in info and len(info['entries']) > 0:
+                return info['entries'][0]['id'], info['entries'][0]['title']
+    except Exception as e:
+        print("Error YouTube:", e)
+    return None, None
+
+def cari_web(query: str):
+    hasil_list = []
+    try:
+        with DDGS() as ddgs:
+            for r in ddgs.text(query, max_results=5):
+                hasil_list.append({
+                    "title": r.get("title"),
+                    "href": r.get("href"),
+                    "body": r.get("body")
+                })
+    except Exception as e:
+        print("Error Search:", e)
+    return hasil_list
+
+@app.get("/download/{filename}")
+def download_file(filename: str):
+    if os.path.exists(filename):
+        return FileResponse(path=filename, filename=filename, media_type='application/octet-stream')
+    return {"error": "File tidak ditemukan"}
+
 @app.post("/execute")
 def execute_command(req: CommandRequest):
-    prompt = req.prompt.lower()
+    instruksi_sistem = """
+    Kamu adalah asisten AI pribadi KASAKE AI yang mengontrol layar utama (viewport) di dalam aplikasi web.
+    Analisis perintah pengguna dan kembalikan HANYA JSON valid:
+    {
+      "action": "play_youtube" | "pause_youtube" | "resume_youtube" | "search_web" | "make_excel" | "make_ppt" | "make_pdf" | "clear_screen" | "chat",
+      "query": "kata kunci pencarian atau topik dokumen",
+      "reply": "kalimat balasan singkat, cerdas, dan natural dalam bahasa Indonesia untuk diucapkan ke pengguna",
+      "doc_data": {
+        "title": "Judul dokumen",
+        "rows": [{"Kolom1": "Isi1", "Kolom2": "Isi2"}],
+        "slides": [{"title": "Judul Slide", "content": "Isi poin-poin slide"}],
+        "paragraphs": ["Paragraf 1", "Paragraf 2"]
+      }
+    }
 
-    # Contoh Pembuatan Excel
-    if "excel" in prompt:
-        # Di tahap lanjut, isi data ini dihasilkan secara dinamis oleh API Gemini
-        data = {
-            "Item": ["Kopi Arabika", "Gula Aren", "Susu UHT"],
-            "Harga": [85000, 30000, 22000]
-        }
-        df = pd.DataFrame(data)
-        df.to_excel("Laporan_AI.xlsx", index=False)
-        return {"status": "Excel berhasil dibuat"}
+    Aturan:
+    - "play_youtube": jika pengguna ingin memutar lagu, musik, cover lagu, podcast, atau video YouTube apapun.
+    - "pause_youtube": jika pengguna menyuruh jeda, pause, atau stop sementara video yang sedang diputar di layar.
+    - "resume_youtube": jika pengguna menyuruh lanjutkan atau play lagi video yang sedang dijeda.
+    - "search_web": jika pengguna ingin mencari informasi, berita, tutorial, atau browsing sesuatu di layar.
+    - "clear_screen": jika pengguna menyuruh menutup atau membersihkan layar utama.
+    - "make_excel" / "make_ppt" / "make_pdf": jika pengguna meminta pembuatan dokumen tersebut, isi doc_data dengan materi lengkap.
+    - "chat": jika pengguna hanya mengobrol atau bertanya langsung tanpa membuka media/dokumen.
+    """
 
-    # Contoh Pembuatan PowerPoint (PPT)
-    elif "ppt" in prompt:
+    daftar_model = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3-flash-preview"]
+    response = None
+    for nama_model in daftar_model:
+        try:
+            response = client.models.generate_content(
+                model=nama_model,
+                contents=req.prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=instruksi_sistem,
+                    response_mime_type="application/json"
+                )
+            )
+            break
+        except Exception:
+            continue
+
+    if not response:
+        return {"action": "chat", "query": "", "reply": "Maaf, semua server AI sedang padat. Coba sebentar lagi."}
+
+    hasil = json.loads(response.text)
+    action = hasil.get("action")
+    query = hasil.get("query", "")
+    doc_data = hasil.get("doc_data", {})
+
+    # 1. Eksekusi YouTube Embed
+    if action == "play_youtube":
+        video_id, video_title = cari_youtube_id(query)
+        hasil["video_id"] = video_id
+        hasil["video_title"] = video_title
+        if video_title:
+            hasil["reply"] = f"Memutar {video_title} di layar utama."
+
+    # 2. Eksekusi Pencarian Web di Dalam Aplikasi
+    elif action == "search_web":
+        hasil["search_results"] = cari_web(query)
+
+    # 3. Eksekusi Pembuatan Dokumen
+    elif action == "make_excel":
+        file_name = "Laporan_AI.xlsx"
+        rows = doc_data.get("rows") or [{"Topik": query, "Keterangan": "Dibuat oleh KASAKE AI"}]
+        df = pd.DataFrame(rows)
+        df.to_excel(file_name, index=False)
+        hasil["file_name"] = file_name
+        hasil["preview_rows"] = rows
+
+    elif action == "make_ppt":
+        file_name = "Presentasi_AI.pptx"
         prs = Presentation()
-        slide = prs.slides.add_slide(prs.slide_layouts[0])
-        slide.shapes.title.text = "Presentasi Otomatis AI"
-        slide.placeholders[1].text = f"Dibuat berdasarkan perintah: {req.prompt}"
-        prs.save("Presentasi_AI.pptx")
-        return {"status": "PPT berhasil dibuat"}
+        title_slide = prs.slides.add_slide(prs.slide_layouts[0])
+        title_slide.shapes.title.text = doc_data.get("title", query).title()
+        title_slide.placeholders[1].text = "Disusun otomatis oleh KASAKE AI"
+        slides = doc_data.get("slides", [])
+        for s in slides:
+            slide = prs.slides.add_slide(prs.slide_layouts[1])
+            slide.shapes.title.text = s.get("title", "")
+            slide.placeholders[1].text = s.get("content", "")
+        prs.save(file_name)
+        hasil["file_name"] = file_name
+        hasil["preview_slides"] = slides
 
-    # Contoh Pembuatan PDF
-    elif "pdf" in prompt:
+    elif action == "make_pdf":
+        file_name = "Dokumen_AI.pdf"
         pdf = FPDF()
         pdf.add_page()
+        pdf.set_font("Arial", "B", 16)
+        judul = doc_data.get("title", query).encode('latin-1', 'replace').decode('latin-1')
+        pdf.cell(0, 10, txt=judul, ln=True, align="C")
+        pdf.ln(10)
         pdf.set_font("Arial", size=12)
-        pdf.cell(200, 10, txt=f"Dokumen AI: {req.prompt}", ln=1)
-        pdf.output("Dokumen_AI.pdf")
-        return {"status": "PDF berhasil dibuat"}
+        paragraphs = doc_data.get("paragraphs", ["Dokumen dibuat otomatis oleh AI."])
+        for p in paragraphs:
+            teks_aman = p.encode('latin-1', 'replace').decode('latin-1')
+            pdf.multi_cell(0, 8, txt=teks_aman)
+            pdf.ln(4)
+        pdf.output(file_name)
+        hasil["file_name"] = file_name
+        hasil["preview_paragraphs"] = paragraphs
 
-    return {"status": "Perintah tidak dikenali"}
-
-# Jalankan dengan perintah di terminal: uvicorn server:app --reload
+    return hasil
