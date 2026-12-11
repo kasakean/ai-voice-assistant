@@ -3,328 +3,354 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>KEAN — Neural HUD Interface</title>
+  <title>KEAN — Ambient Neural Interface</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <style>
     body {
-      background-color: #030305;
-      background-image: 
-        radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.04) 0%, transparent 60%),
-        linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
-      background-size: 100% 100%, 40px 40px, 40px 40px;
-      color: #f8fafc;
+      background-color: #020204;
+      background-image: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.03) 0%, transparent 70%);
+      color: #ffffff;
       font-family: 'Space Grotesk', system-ui, sans-serif;
+      overflow: hidden;
     }
     .mono {
       font-family: 'JetBrains Mono', monospace;
     }
-    /* Elegant White Line HUD Frame */
-    .hud-panel {
-      background: rgba(8, 8, 12, 0.82);
-      backdrop-filter: blur(20px);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      box-shadow: inset 0 0 30px rgba(255, 255, 255, 0.02), 0 20px 50px rgba(0, 0, 0, 0.8);
-      position: relative;
+
+    /* Transisi Pergerakan Inti Suara (Tengah -> Bawah saat Pop-Up Muncul) */
+    #neural-stage {
+      transition: all 0.7s cubic-bezier(0.22, 1, 0.36, 1);
     }
-    /* Sci-Fi Corner Reticles */
-    .hud-corner::before, .hud-corner::after {
+    .stage-center {
+      top: 50%;
+      transform: translate(-50%, -50%) scale(1);
+    }
+    .stage-docked {
+      top: calc(100% - 75px);
+      transform: translate(-50%, -50%) scale(0.78);
+    }
+
+    /* Pop-Up Holographic Tab */
+    #popup-tab {
+      transition: all 0.55s cubic-bezier(0.16, 1, 0.3, 1);
+      background: rgba(5, 5, 8, 0.88);
+      backdrop-filter: blur(24px);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 0 80px rgba(0, 0, 0, 0.95), inset 0 0 30px rgba(255, 255, 255, 0.03);
+    }
+    .popup-hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, -46%) scale(0.94);
+    }
+    .popup-visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translate(-50%, -50%) scale(1);
+    }
+
+    /* Sudut Presisi Putih */
+    .hud-reticle::before, .hud-reticle::after {
       content: '';
       position: absolute;
-      width: 12px;
-      height: 12px;
+      width: 14px;
+      height: 14px;
       border-color: rgba(255, 255, 255, 0.85);
       border-style: solid;
       pointer-events: none;
     }
-    .hud-corner::before {
+    .hud-reticle::before {
       top: -1px; left: -1px;
       border-width: 1.5px 0 0 1.5px;
     }
-    .hud-corner::after {
+    .hud-reticle::after {
       bottom: -1px; right: -1px;
       border-width: 0 1.5px 1.5px 0;
     }
 
-    /* Sci-Fi Movie AI Core Rings */
-    .core-wrapper {
-      position: relative;
-      width: 88px;
-      height: 88px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-    }
-    .ring-outer {
-      position: absolute;
-      inset: 0;
-      border-radius: 50%;
-      border: 1px solid rgba(255, 255, 255, 0.25);
-      border-top-color: #ffffff;
-      border-bottom-color: #ffffff;
-      animation: spin-cw 10s linear infinite;
-    }
-    .ring-middle {
-      position: absolute;
-      inset: 10px;
-      border-radius: 50%;
-      border: 1px dashed rgba(255, 255, 255, 0.45);
-      animation: spin-ccw 7s linear infinite;
-    }
-    .ring-inner {
-      position: absolute;
-      inset: 20px;
-      border-radius: 50%;
-      border: 1.5px solid rgba(255, 255, 255, 0.8);
-      box-shadow: 0 0 15px rgba(255, 255, 255, 0.25), inset 0 0 12px rgba(255, 255, 255, 0.2);
-      transition: all 0.3s ease;
-    }
-    .core-center {
-      width: 14px;
-      height: 14px;
-      border-radius: 50%;
-      background: #ffffff;
-      box-shadow: 0 0 20px #ffffff, 0 0 40px rgba(255, 255, 255, 0.6);
-      transition: all 0.3s ease;
-    }
-
-    /* State Animations */
-    .state-listening .ring-outer {
-      animation: spin-cw 2.2s linear infinite;
-      border-color: rgba(255, 255, 255, 0.9);
-      box-shadow: 0 0 25px rgba(255, 255, 255, 0.35);
-    }
-    .state-listening .ring-inner {
-      transform: scale(1.12);
-      box-shadow: 0 0 25px rgba(255, 255, 255, 0.7), inset 0 0 18px rgba(255, 255, 255, 0.5);
-    }
-    .state-speaking .core-center {
-      animation: voice-pulse 0.35s ease-in-out infinite alternate;
-    }
-    .state-speaking .ring-middle {
-      animation: spin-ccw 1.5s linear infinite;
-      border-color: #ffffff;
-    }
-
-    @keyframes spin-cw { 100% { transform: rotate(360deg); } }
-    @keyframes spin-ccw { 100% { transform: rotate(-360deg); } }
-    @keyframes voice-pulse {
-      0% { transform: scale(0.85); opacity: 0.7; }
-      100% { transform: scale(1.45); opacity: 1; }
+    /* Fade Subtitle */
+    #subtitle-box {
+      transition: opacity 0.4s ease, transform 0.4s ease;
     }
 
     ::-webkit-scrollbar { width: 4px; height: 4px; }
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.25); }
-    ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.5); }
   </style>
 </head>
-<body class="h-screen flex flex-col p-3 md:p-5 overflow-hidden select-none">
+<body class="w-screen h-screen relative select-none">
 
-  <!-- Top Telemetry Bar -->
-  <header class="w-full flex flex-wrap items-center justify-between hud-panel hud-corner px-5 py-2.5 mb-4 gap-3 shrink-0">
-    <div class="flex items-center gap-3.5">
-      <div class="flex items-center gap-1.5">
-        <span class="w-2 h-2 bg-white inline-block animate-ping"></span>
-        <span class="w-2 h-2 bg-white inline-block -ml-3.5"></span>
+  <!-- Sudut Kiri Atas: Identitas Minimalis (Hampir Tak Terlihat) -->
+  <div class="fixed top-5 left-6 z-30 flex items-center gap-2.5 opacity-40 hover:opacity-100 transition-opacity duration-300">
+    <span id="status-dot" class="w-1.5 h-1.5 rounded-full bg-white"></span>
+    <span class="mono text-[10px] tracking-[0.3em] uppercase text-white">KEAN // OS</span>
+  </div>
+
+  <!-- Sudut Kanan Atas: Kontrol Konfigurasi Minimalis -->
+  <div class="fixed top-4 right-5 z-30 flex items-center gap-2 opacity-30 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-300">
+    <button id="dialogue-btn" onclick="toggleDialogue()" class="mono text-[10px] tracking-widest uppercase border border-white/25 hover:border-white px-2.5 py-1 text-white/80 transition">
+      DIALOGUE: ON
+    </button>
+    <button onclick="toggleConfig()" class="mono text-[10px] tracking-widest uppercase border border-white/25 hover:border-white px-2.5 py-1 text-white/80 transition">
+      LINK
+    </button>
+  </div>
+
+  <!-- Mini Popover Input URL Server (Muncul hanya saat tombol LINK diklik) -->
+  <div id="config-popover" class="hidden fixed top-14 right-5 z-40 bg-black/95 border border-white/30 p-3 flex items-center gap-2 shadow-2xl">
+    <input id="server-url" type="text" placeholder="URL Codespaces (port 8000)" 
+      class="mono bg-transparent border-b border-white/30 focus:border-white text-[11px] text-white px-2 py-1 w-60 focus:outline-none">
+    <button onclick="saveUrl()" class="mono text-[10px] bg-white text-black font-semibold px-3 py-1 uppercase">Save</button>
+  </div>
+
+  <!-- HOLOGRAPHIC POP-UP TAB (Muncul HANYA saat ada perintah media / search / dokumen) -->
+  <div id="popup-tab" class="popup-hidden hud-reticle fixed left-1/2 top-[43%] w-[92vw] max-w-4xl h-[68vh] z-20 flex flex-col p-5 md:p-6">
+    <!-- Header Pop-Up Tab -->
+    <div class="flex items-center justify-between border-b border-white/15 pb-3 mb-4 shrink-0">
+      <div class="flex items-center gap-2.5">
+        <span class="w-1.5 h-1.5 bg-white"></span>
+        <span id="popup-title" class="mono text-[11px] uppercase tracking-[0.22em] text-white/85">PROJECTION // ACTIVE</span>
       </div>
-      <div>
-        <h1 class="text-sm md:text-base font-bold tracking-[0.22em] text-white uppercase">KEAN <span class="font-normal text-white/50">// NEURAL OS v4.2</span></h1>
-      </div>
+      <button onclick="closePopupTab()" class="mono text-[11px] text-white/60 hover:text-white border border-white/25 hover:border-white px-3 py-0.5 transition">
+        [ESC / TUTUP]
+      </button>
     </div>
 
-    <div class="flex items-center gap-2.5">
-      <!-- Mode Ngobrol Toggle -->
-      <button id="chat-mode-btn" onclick="toggleConversationMode()" 
-        class="mono flex items-center gap-2 bg-white/10 hover:bg-white/15 text-white border border-white/40 text-[11px] px-3.5 py-1.5 transition">
-        <span id="chat-mode-dot" class="w-1.5 h-1.5 bg-white"></span>
-        <span id="chat-mode-label">DIALOGUE: ON</span>
-      </button>
-
-      <!-- Server URL -->
-      <input id="server-url" type="text" placeholder="ENDPOINT URL (PORT 8000)" 
-        class="mono bg-black/80 border border-white/25 px-3.5 py-1.5 text-[11px] text-white placeholder-white/30 w-44 md:w-64 focus:outline-none focus:border-white transition">
-      <button onclick="saveUrl()" class="mono bg-white text-black hover:bg-white/85 text-[11px] font-semibold px-4 py-1.5 uppercase tracking-wider transition">
-        Link
-      </button>
+    <!-- Konten Dinamis Pop-Up Tab -->
+    <div id="popup-body" class="flex-1 overflow-y-auto flex flex-col justify-center items-center w-full h-full select-text">
     </div>
-  </header>
+  </div>
 
-  <!-- Main Dual-Viewport HUD -->
-  <div class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 overflow-hidden">
+  <!-- NEURAL VOICE CORE & SPECTRUM (Satu-satunya elemen di layar kosong) -->
+  <div id="neural-stage" class="stage-center fixed left-1/2 z-30 flex flex-col items-center justify-center w-full max-w-2xl px-4 pointer-events-none">
     
-    <!-- LEFT: Holographic Projection Viewport -->
-    <section class="lg:col-span-7 hud-panel hud-corner p-5 flex flex-col overflow-hidden">
-      <div class="flex items-center justify-between border-b border-white/15 pb-3 mb-4 shrink-0">
-        <div class="flex items-center gap-2">
-          <span class="w-1.5 h-1.5 bg-white/80"></span>
-          <span id="viewport-title" class="mono text-[11px] uppercase tracking-[0.2em] text-white/80">MAIN DISPLAY // STANDBY</span>
-        </div>
-        <button onclick="resetViewport()" class="mono text-[10px] uppercase tracking-widest text-white/60 hover:text-white border border-white/25 hover:border-white px-3 py-1 transition">
-          Clear HUD
-        </button>
-      </div>
+    <!-- Canvas Gelombang Spectrum Suara -->
+    <div onclick="toggleMicPower()" title="Klik untuk Toggle Sensor Suara" class="pointer-events-auto cursor-pointer relative flex items-center justify-center">
+      <canvas id="spectrum-canvas" width="460" height="140" class="w-[340px] md:w-[460px] h-[110px] md:h-[140px]"></canvas>
+    </div>
 
-      <!-- Dynamic Viewport Body -->
-      <div id="viewport-body" class="flex-1 overflow-y-auto flex flex-col items-center justify-center text-center p-4">
-        <div class="max-w-md space-y-5">
-          <div class="w-20 h-20 mx-auto border border-white/25 flex items-center justify-center relative">
-            <div class="w-10 h-10 border border-white/60 rotate-45 flex items-center justify-center">
-              <div class="w-2 h-2 bg-white"></div>
-            </div>
-          </div>
-          <div class="space-y-2">
-            <h2 class="text-base font-semibold tracking-[0.18em] text-white uppercase">Integrated Workspace Ready</h2>
-            <p class="text-xs text-white/55 leading-relaxed">
-              Ucapkan <span class="text-white font-semibold">"Halo Kean"</span> untuk memulai percakapan, memutar media YouTube, mencari data, atau menghasilkan dokumen Excel, PowerPoint, dan PDF secara langsung.
-            </p>
-          </div>
-          <div class="flex flex-wrap justify-center gap-2 pt-2">
-            <button onclick="processCommand('Putar cover lagu skatepunk')" class="mono text-[10px] border border-white/25 hover:border-white hover:bg-white hover:text-black text-white/80 px-3 py-1.5 transition">
-              [01] PUTAR SKATEPUNK
-            </button>
-            <button onclick="processCommand('Buatkan Excel jadwal pengeluaran bulanan')" class="mono text-[10px] border border-white/25 hover:border-white hover:bg-white hover:text-black text-white/80 px-3 py-1.5 transition">
-              [02] GENERATE EXCEL
-            </button>
-            <button onclick="processCommand('Halo Kean, kita ngobrol santai yuk')" class="mono text-[10px] border border-white/25 hover:border-white hover:bg-white hover:text-black text-white/80 px-3 py-1.5 transition">
-              [03] VOICE DIALOGUE
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
+    <!-- Transkrip Suara / Respons Melayang (Hilang otomatis saat diam) -->
+    <div id="subtitle-box" class="opacity-0 text-center max-w-lg mt-1 space-y-1.5 px-4">
+      <p id="user-transcript" class="mono text-[11px] text-white/45 tracking-wide"></p>
+      <p id="ai-subtitle" class="text-sm md:text-base font-light text-white/95 leading-relaxed tracking-wide"></p>
+    </div>
 
-    <!-- RIGHT: Neural Core & Voice Telemetry -->
-    <section class="lg:col-span-5 hud-panel hud-corner p-5 flex flex-col overflow-hidden">
-      <div class="flex items-center justify-between border-b border-white/15 pb-3 mb-3 shrink-0">
-        <span class="mono text-[11px] uppercase tracking-[0.2em] text-white/70">NEURAL VOICE CORE</span>
-        <span id="core-badge" class="mono text-[10px] px-2.5 py-0.5 border border-white/30 text-white/80">STANDBY</span>
-      </div>
+    <!-- Indikator Status Sangat Halus -->
+    <p id="ambient-hint" class="mono text-[10px] tracking-[0.28em] text-white/30 uppercase mt-3 transition-opacity duration-500">
+      "HALO KEAN"
+    </p>
+  </div>
 
-      <!-- Sci-Fi Movie AI Core Visualizer -->
-      <div class="flex flex-col items-center justify-center py-3 border-b border-white/10 shrink-0">
-        <div id="ai-core" onclick="toggleMicPower()" title="Klik untuk Toggle Sensor Suara" class="core-wrapper mb-3">
-          <div class="ring-outer"></div>
-          <div class="ring-middle"></div>
-          <div class="ring-inner"></div>
-          <div class="core-center"></div>
-        </div>
-        <p id="status-text" class="mono text-[11px] text-white/75 tracking-wider text-center max-w-xs truncate">
-          LISTENING FOR "HALO KEAN"...
-        </p>
-      </div>
-
-      <!-- Telemetry Chat Log -->
-      <div id="chat-box" class="flex-1 overflow-y-auto space-y-3.5 py-3 pr-1 select-text">
-        <div class="border-l-2 border-white pl-3.5 py-1 space-y-1">
-          <p class="mono text-[10px] tracking-widest text-white/50">KEAN // SYSTEM</p>
-          <p class="text-xs text-white/90 leading-relaxed">
-            Sistem aktif. Panggil <b>"Halo Kean"</b> kapan saja. Saat <b>DIALOGUE: ON</b>, percakapan akan terus tersambung otomatis tanpa perlu mengulang kata panggil—ucapkan <i>"Cukup"</i> atau <i>"Selesai"</i> untuk mengakhiri sesi.
-          </p>
-        </div>
-      </div>
-
-      <!-- Minimalist Command Line Input -->
-      <div class="mt-2 pt-3 border-t border-white/15 shrink-0">
-        <div class="flex items-center gap-2 bg-black/70 border border-white/30 focus-within:border-white px-3.5 py-2 transition">
-          <span class="mono text-xs text-white/50">&gt;</span>
-          <input id="text-input" type="text" placeholder="Masukkan perintah atau pesan..." 
-            class="flex-1 bg-transparent text-xs text-white placeholder-white/35 focus:outline-none">
-          <button onclick="sendText()" class="mono text-[11px] uppercase tracking-wider bg-white text-black hover:bg-white/85 font-semibold px-3.5 py-1 transition">
-            Exec
-          </button>
-        </div>
-      </div>
-    </section>
-
+  <!-- Input Teks Tersembunyi (Tekan tombol '/' di keyboard kapan saja jika ingin mengetik) -->
+  <div id="quick-cmd-bar" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-black/95 border border-white/40 px-4 py-2 w-[90vw] max-w-md flex items-center gap-2">
+    <span class="mono text-xs text-white/50">&gt;</span>
+    <input id="text-input" type="text" placeholder="Ketik perintah lalu Enter..." class="flex-1 bg-transparent text-xs text-white focus:outline-none">
   </div>
 
   <script>
-    const aiCore = document.getElementById('ai-core');
-    const coreBadge = document.getElementById('core-badge');
-    const statusText = document.getElementById('status-text');
-    const chatBox = document.getElementById('chat-box');
-    const textInput = document.getElementById('text-input');
+    const canvas = document.getElementById('spectrum-canvas');
+    const ctx = canvas.getContext('2d');
+    const neuralStage = document.getElementById('neural-stage');
+    const popupTab = document.getElementById('popup-tab');
+    const popupTitle = document.getElementById('popup-title');
+    const popupBody = document.getElementById('popup-body');
+    const subtitleBox = document.getElementById('subtitle-box');
+    const userTranscriptEl = document.getElementById('user-transcript');
+    const aiSubtitleEl = document.getElementById('ai-subtitle');
+    const ambientHint = document.getElementById('ambient-hint');
+    const statusDot = document.getElementById('status-dot');
+    const dialogueBtn = document.getElementById('dialogue-btn');
+    const configPopover = document.getElementById('config-popover');
     const serverUrlInput = document.getElementById('server-url');
-    const viewportTitle = document.getElementById('viewport-title');
-    const viewportBody = document.getElementById('viewport-body');
-    const chatModeBtn = document.getElementById('chat-mode-btn');
-    const chatModeDot = document.getElementById('chat-mode-dot');
-    const chatModeLabel = document.getElementById('chat-mode-label');
+    const quickCmdBar = document.getElementById('quick-cmd-bar');
+    const textInput = document.getElementById('text-input');
 
     serverUrlInput.value = localStorage.getItem('kasake_server_url') || '';
 
+    // State Sistem
     let alwaysOn = true;
-    let conversationMode = true;
+    let dialogueMode = true;
     let isAwake = false;
     let isSpeaking = false;
+    let isProcessing = false;
     let awakeTimeout = null;
+    let subtitleTimeout = null;
     let recognition = null;
+
+    // Web Audio API untuk Spectrum Real-Time Mikrofon
+    let audioCtx = null;
+    let analyser = null;
+    let dataArray = null;
+    let micLevel = 0;
 
     const WAKE_REGEX = /^(?:halo|hallo|hai|hey|hei|oke|ok)?\s*(?:kean|kian|keyan|keano|kevin|ken|can)\b[,.\s]*/i;
     const END_CHAT_REGEX = /^(?:cukup|selesai|udah|sudah|makasih|terima kasih|stop ngobrol|diam)\b/i;
+    const CLOSE_TAB_REGEX = /(?:tutup layar|tutup tab|bersihkan layar|tutup tampilan|close tab)/i;
+
+    function toggleConfig() {
+      configPopover.classList.toggle('hidden');
+    }
 
     function saveUrl() {
       const cleanUrl = serverUrlInput.value.replace(/\/execute\/?$/, '').replace(/\/$/, '');
       serverUrlInput.value = cleanUrl;
       localStorage.setItem('kasake_server_url', cleanUrl);
-      statusText.innerText = "ENDPOINT LINKED.";
+      configPopover.classList.add('hidden');
+      showSubtitle("", "Endpoint server tersimpan.");
     }
 
-    function toggleConversationMode() {
-      conversationMode = !conversationMode;
-      if (conversationMode) {
-        chatModeBtn.className = "mono flex items-center gap-2 bg-white/10 hover:bg-white/15 text-white border border-white/40 text-[11px] px-3.5 py-1.5 transition";
-        chatModeDot.className = "w-1.5 h-1.5 bg-white";
-        chatModeLabel.innerText = "DIALOGUE: ON";
-      } else {
-        chatModeBtn.className = "mono flex items-center gap-2 bg-transparent text-white/40 border border-white/15 text-[11px] px-3.5 py-1.5 transition";
-        chatModeDot.className = "w-1.5 h-1.5 bg-white/30";
-        chatModeLabel.innerText = "DIALOGUE: OFF";
+    function toggleDialogue() {
+      dialogueMode = !dialogueMode;
+      dialogueBtn.innerText = dialogueMode ? "DIALOGUE: ON" : "DIALOGUE: OFF";
+      dialogueBtn.style.opacity = dialogueMode ? "1" : "0.45";
+    }
+
+    // Kontrol Pop-Up Tab
+    function openPopupTab(title) {
+      popupTitle.innerText = title.toUpperCase();
+      popupTab.classList.remove('popup-hidden');
+      popupTab.classList.add('popup-visible');
+      neuralStage.classList.remove('stage-center');
+      neuralStage.classList.add('stage-docked');
+      ambientHint.style.opacity = "0";
+    }
+
+    function closePopupTab() {
+      popupTab.classList.remove('popup-visible');
+      popupTab.classList.add('popup-hidden');
+      popupBody.innerHTML = ''; // Hentikan video/audio jika ada
+      neuralStage.classList.remove('stage-docked');
+      neuralStage.classList.add('stage-center');
+      ambientHint.style.opacity = "1";
+    }
+
+    function showSubtitle(userText, aiText, persist = false) {
+      clearTimeout(subtitleTimeout);
+      userTranscriptEl.innerText = userText ? `"${userText}"` : "";
+      aiSubtitleEl.innerText = aiText || "";
+      subtitleBox.style.opacity = "1";
+
+      if (!persist) {
+        subtitleTimeout = setTimeout(() => {
+          if (!isSpeaking && !isAwake) {
+            subtitleBox.style.opacity = "0";
+          }
+        }, 5500);
       }
     }
 
-    function updateCoreVisuals() {
-      aiCore.classList.remove('state-listening', 'state-speaking', 'opacity-25');
-      if (!alwaysOn) {
-        aiCore.classList.add('opacity-25');
-        coreBadge.innerText = "OFFLINE";
-      } else if (isSpeaking) {
-        aiCore.classList.add('state-speaking');
-        coreBadge.innerText = "TRANSMITTING";
-      } else if (isAwake) {
-        aiCore.classList.add('state-listening');
-        coreBadge.innerText = "ACTIVE";
+    // Inisialisasi Web Audio Visualizer dari Mikrofon
+    async function initAudioVisualizer() {
+      if (audioCtx) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const source = audioCtx.createMediaStreamSource(stream);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 128;
+        source.connect(analyser);
+        dataArray = new Uint8Array(analyser.frequencyBinCount);
+      } catch (e) {}
+    }
+
+    // Render Animasi Spectrum Suara 60fps
+    let phase = 0;
+    function drawSpectrum() {
+      requestAnimationFrame(drawSpectrum);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const w = canvas.width;
+      const h = canvas.height;
+      const centerY = h / 2;
+      const bars = 48;
+      const barWidth = 3;
+      const gap = 5;
+      const totalWidth = bars * (barWidth + gap);
+      const startX = (w - totalWidth) / 2;
+
+      // Hitung energi mikrofon jika aktif
+      if (analyser && alwaysOn && !isSpeaking) {
+        analyser.getByteFrequencyData(dataArray);
+        let sum = 0;
+        for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
+        micLevel = (sum / dataArray.length) / 255;
       } else {
-        coreBadge.innerText = "STANDBY";
+        micLevel = 0;
+      }
+
+      phase += isSpeaking ? 0.16 : (isAwake ? 0.1 : 0.035);
+
+      for (let i = 0; i < bars; i++) {
+        // Bentuk kurva lonceng (lebih tinggi di tengah, mengecil ke pinggir)
+        const distFromCenter = Math.abs(i - bars / 2) / (bars / 2);
+        const envelope = Math.cos(distFromCenter * (Math.PI / 2));
+
+        let amplitude = 3; // Idle standby sangat halus
+        let alpha = 0.35;
+
+        if (!alwaysOn) {
+          amplitude = 2;
+          alpha = 0.15;
+        } else if (isSpeaking) {
+          // Spectrum aktif menari saat AI berbicara
+          const wave1 = Math.sin(i * 0.35 + phase) * 28;
+          const wave2 = Math.cos(i * 0.2 - phase * 1.4) * 18;
+          amplitude = Math.max(4, Math.abs(wave1 + wave2) * envelope + 6);
+          alpha = 0.95;
+        } else if (isProcessing) {
+          // Gelombang pemindaian cepat saat berpikir
+          const scan = Math.sin(i * 0.4 - phase * 2.2) * 18;
+          amplitude = Math.max(4, Math.abs(scan) * envelope + 4);
+          alpha = 0.85;
+        } else if (isAwake) {
+          // Bereaksi terhadap suara pengguna + denyut aktif
+          const voiceBoost = micLevel * 130;
+          const wave = Math.sin(i * 0.3 + phase) * (10 + voiceBoost);
+          amplitude = Math.max(4, Math.abs(wave) * envelope + 5);
+          alpha = 0.9;
+        } else {
+          // Standby: riak mikro + reaksi kecil jika ada suara sekitar
+          const subtleVoice = micLevel * 45;
+          const idleWave = Math.sin(i * 0.22 + phase) * (3.5 + subtleVoice);
+          amplitude = Math.max(2, Math.abs(idleWave) * envelope + 2);
+          alpha = 0.4 + (micLevel * 0.5);
+        }
+
+        const x = startX + i * (barWidth + gap);
+        ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, alpha)})`;
+        ctx.beginPath();
+        ctx.roundRect(x, centerY - amplitude, barWidth, amplitude * 2, 2);
+        ctx.fill();
       }
     }
+    drawSpectrum();
 
     function setAwakeState(state, customTimeout = 14000) {
       isAwake = state;
       clearTimeout(awakeTimeout);
-      updateCoreVisuals();
 
       if (state) {
-        statusText.innerText = conversationMode 
-          ? "DIALOGUE ACTIVE — SILAKAN BICARA..." 
-          : "AWAITING COMMAND...";
+        statusDot.className = "w-2 h-2 rounded-full bg-white animate-ping";
+        ambientHint.innerText = dialogueMode ? "DIALOGUE ACTIVE" : "LISTENING...";
+        ambientHint.style.opacity = "0.75";
         awakeTimeout = setTimeout(() => {
           isAwake = false;
-          updateCoreVisuals();
-          statusText.innerText = 'LISTENING FOR "HALO KEAN"...';
+          statusDot.className = "w-1.5 h-1.5 rounded-full bg-white";
+          ambientHint.innerText = '"HALO KEAN"';
+          ambientHint.style.opacity = popupTab.classList.contains('popup-visible') ? "0" : "0.35";
+          subtitleBox.style.opacity = "0";
         }, customTimeout);
       } else {
-        statusText.innerText = alwaysOn ? 'LISTENING FOR "HALO KEAN"...' : 'SENSOR OFFLINE (CLICK CORE)';
+        statusDot.className = "w-1.5 h-1.5 rounded-full bg-white";
+        ambientHint.innerText = alwaysOn ? '"HALO KEAN"' : 'SENSOR OFFLINE';
+        ambientHint.style.opacity = popupTab.classList.contains('popup-visible') ? "0" : "0.35";
       }
     }
 
     function speak(text, keepAwakeAfter = false) {
       window.speechSynthesis.cancel();
       isSpeaking = true;
-      updateCoreVisuals();
 
       if (recognition) {
         try { recognition.stop(); } catch (e) {}
@@ -336,10 +362,13 @@
 
       const finishSpeaking = () => {
         isSpeaking = false;
-        if (keepAwakeAfter && conversationMode) {
+        if (keepAwakeAfter && dialogueMode) {
           setAwakeState(true, 15000);
         } else {
           setAwakeState(false);
+          subtitleTimeout = setTimeout(() => {
+            if (!isAwake && !isSpeaking) subtitleBox.style.opacity = "0";
+          }, 4000);
         }
         startAlwaysOnListening();
       };
@@ -349,33 +378,7 @@
       window.speechSynthesis.speak(utterance);
     }
 
-    function resetViewport() {
-      viewportTitle.innerText = "MAIN DISPLAY // STANDBY";
-      viewportBody.className = "flex-1 overflow-y-auto flex flex-col items-center justify-center text-center p-4";
-      viewportBody.innerHTML = `<p class="mono text-xs text-white/40 uppercase tracking-widest">HUD CLEARED. READY FOR INPUT.</p>`;
-    }
-
-    function addBubble(sender, text) {
-      const isUser = sender === 'USER';
-      const div = document.createElement('div');
-      if (isUser) {
-        div.className = "border-r-2 border-white/60 pr-3.5 py-1 text-right space-y-1";
-        div.innerHTML = `
-          <p class="mono text-[10px] tracking-widest text-white/45">OPERATOR</p>
-          <p class="text-xs text-white leading-relaxed">${text}</p>
-        `;
-      } else {
-        div.className = "border-l-2 border-white pl-3.5 py-1 space-y-1";
-        div.innerHTML = `
-          <p class="mono text-[10px] tracking-widest text-white/50">KEAN // RESPONSE</p>
-          <p class="text-xs text-white/90 leading-relaxed">${text}</p>
-        `;
-      }
-      chatBox.appendChild(div);
-      chatBox.scrollTop = chatBox.scrollHeight;
-    }
-
-    // Fallback pencarian ID YouTube langsung dari browser jika server gagal mengambil ID
+    // Fallback pencarian ID YouTube langsung dari browser jika server gagal
     async function fetchYouTubeIdClient(query) {
       const pipedInstances = [
         'https://pipedapi.kavin.rocks',
@@ -397,12 +400,15 @@
       return null;
     }
 
-    async function renderYouTube(videoId, title, query) {
+    async function renderYouTubePopup(videoId, title, query) {
+      openPopupTab(`MEDIA STREAM // ${(title || query || 'YOUTUBE').toUpperCase()}`);
+      popupBody.className = "flex-1 flex flex-col justify-center items-center w-full h-full";
+      popupBody.innerHTML = `<p class="mono text-xs text-white/60 animate-pulse">INITIALIZING STREAM...</p>`;
+
       let finalId = videoId;
       let finalTitle = title || query || 'MEDIA STREAM';
 
       if (!finalId && query) {
-        statusText.innerText = "RESOLVING MEDIA STREAM...";
         const fallback = await fetchYouTubeIdClient(query);
         if (fallback) {
           finalId = fallback.id;
@@ -411,23 +417,22 @@
       }
 
       if (!finalId) {
-        viewportTitle.innerText = `MEDIA ERROR // STREAM NOT FOUND`;
-        viewportBody.innerHTML = `
-          <div class="border border-white/25 p-6 max-w-md space-y-3">
-            <p class="mono text-xs text-white">Gagal memuat stream video otomatis untuk "${query}".</p>
+        popupTitle.innerText = `MEDIA ERROR`;
+        popupBody.innerHTML = `
+          <div class="text-center space-y-3">
+            <p class="mono text-xs text-white/80">Stream tidak dapat disematkan otomatis untuk "${query}".</p>
             <a href="https://www.youtube.com/results?search_query=${encodeURIComponent(query)}" target="_blank" 
                class="mono inline-block text-[11px] bg-white text-black px-4 py-2 font-semibold uppercase">
-              Buka Langsung di YouTube ↗
+              Buka di YouTube ↗
             </a>
           </div>`;
         return;
       }
 
-      viewportTitle.innerText = `MEDIA STREAM // ${finalTitle.toUpperCase()}`;
-      viewportBody.className = "flex-1 flex flex-col justify-center items-center w-full h-full";
-      viewportBody.innerHTML = `
-        <div class="w-full h-full border border-white/30 bg-black relative">
-          <iframe id="yt-iframe" class="w-full h-full min-h-[360px]" 
+      popupTitle.innerText = `MEDIA STREAM // ${finalTitle.toUpperCase()}`;
+      popupBody.innerHTML = `
+        <div class="w-full h-full border border-white/25 bg-black">
+          <iframe id="yt-iframe" class="w-full h-full" 
             src="https://www.youtube.com/embed/${finalId}?autoplay=1&enablejsapi=1&rel=0" 
             frameborder="0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen>
           </iframe>
@@ -443,18 +448,18 @@
       }
     }
 
-    function renderSearchResults(query, results) {
-      viewportTitle.innerText = `DATA QUERY // "${query.toUpperCase()}"`;
-      viewportBody.className = "flex-1 overflow-y-auto space-y-3 w-full text-left pr-1";
+    function renderSearchPopup(query, results) {
+      openPopupTab(`DATA QUERY // "${query}"`);
+      popupBody.className = "flex-1 overflow-y-auto space-y-3 w-full text-left pr-1";
       if (!results || results.length === 0) {
-        viewportBody.innerHTML = `<p class="mono text-xs text-white/50">NO DATA FOUND.</p>`;
+        popupBody.innerHTML = `<p class="mono text-xs text-white/50 text-center">TIDAK ADA DATA DITEMUKAN.</p>`;
         return;
       }
-      viewportBody.innerHTML = results.map((r, i) => `
+      popupBody.innerHTML = results.map((r, i) => `
         <div class="border border-white/20 hover:border-white bg-white/[0.02] p-4 transition">
           <div class="flex items-center justify-between mb-1">
-            <span class="mono text-[10px] text-white/40">NODE_0${i+1}</span>
-            <span class="mono text-[10px] text-white/40 truncate max-w-[200px]">${r.href}</span>
+            <span class="mono text-[10px] text-white/40">RESULT_0${i+1}</span>
+            <span class="mono text-[10px] text-white/40 truncate max-w-[240px]">${r.href}</span>
           </div>
           <a href="${r.href}" target="_blank" class="text-sm font-semibold text-white hover:underline block mb-1.5">${r.title}</a>
           <p class="text-xs text-white/65 leading-relaxed">${r.body}</p>
@@ -462,10 +467,10 @@
       `).join('');
     }
 
-    function renderDocumentPreview(baseUrl, data) {
+    function renderDocumentPopup(baseUrl, data) {
       const dlUrl = `${baseUrl}/download/${data.file_name}`;
-      viewportTitle.innerText = `GENERATED FILE // ${data.file_name.toUpperCase()}`;
-      viewportBody.className = "flex-1 overflow-y-auto w-full text-left space-y-4 pr-1";
+      openPopupTab(`COMPILED FILE // ${data.file_name}`);
+      popupBody.className = "flex-1 overflow-y-auto w-full text-left space-y-4 pr-1";
 
       let previewHtml = '';
       if (data.action === 'make_excel' && data.preview_rows) {
@@ -477,7 +482,7 @@
                 <tr>${headers.map(h => `<th class="p-3 border-b border-white/20">${h}</th>`).join('')}</tr>
               </thead>
               <tbody class="divide-y divide-white/10">
-                ${data.preview_rows.map(row => `<tr>${headers.map(h => `<td class="p-3 text-white/80">${row[h]}</td>`).join('')}</tr>`).join('')}
+                ${data.preview_rows.map(row => `<tr>${headers.map(h => `<td class="p-3 text-white/85">${row[h]}</td>`).join('')}</tr>`).join('')}
               </tbody>
             </table>
           </div>`;
@@ -496,11 +501,11 @@
           </div>`;
       }
 
-      viewportBody.innerHTML = `
-        <div class="flex items-center justify-between border border-white bg-white/[0.05] p-4">
+      popupBody.innerHTML = `
+        <div class="flex items-center justify-between border border-white bg-white/[0.06] p-4">
           <div>
             <p class="mono text-xs font-bold text-white">${data.file_name}</p>
-            <p class="mono text-[10px] text-white/60 uppercase">COMPILED & READY FOR EXPORT</p>
+            <p class="mono text-[10px] text-white/60 uppercase">SIAP DIUNDUH</p>
           </div>
           <a href="${dlUrl}" download="${data.file_name}" class="mono bg-white text-black hover:bg-white/85 font-bold text-[11px] uppercase tracking-wider px-4 py-2 transition">
             Download
@@ -513,13 +518,21 @@
     async function processCommand(promptText, fromVoice = false) {
       const baseUrl = serverUrlInput.value.trim();
       if (!baseUrl) {
-        alert("Masukkan URL publik Codespaces terlebih dahulu!");
+        toggleConfig();
+        showSubtitle(promptText, "Masukkan URL publik Codespaces terlebih dahulu.");
+        return;
+      }
+
+      if (CLOSE_TAB_REGEX.test(promptText)) {
+        closePopupTab();
+        showSubtitle(promptText, "Layar dibersihkan.", false);
+        speak("Layar dibersihkan.", false);
         return;
       }
 
       clearTimeout(awakeTimeout);
-      addBubble('USER', promptText);
-      statusText.innerText = "PROCESSING NEURAL REQUEST...";
+      isProcessing = true;
+      showSubtitle(promptText, "Memproses...", true);
 
       try {
         const res = await fetch(`${baseUrl}/execute`, {
@@ -530,29 +543,30 @@
 
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
+        isProcessing = false;
 
-        addBubble('KEAN', data.reply);
+        showSubtitle(promptText, data.reply, true);
 
-        const shouldContinueChat = (data.action === "chat") && conversationMode && fromVoice;
+        const shouldContinueChat = (data.action === "chat") && dialogueMode && fromVoice;
         speak(data.reply, shouldContinueChat);
 
         if (data.action === "play_youtube") {
-          await renderYouTube(data.video_id, data.video_title, data.query);
+          await renderYouTubePopup(data.video_id, data.video_title, data.query);
         } else if (data.action === "pause_youtube") {
           controlYouTube('pause');
         } else if (data.action === "resume_youtube") {
           controlYouTube('play');
         } else if (data.action === "search_web") {
-          renderSearchResults(data.query, data.search_results);
+          renderSearchPopup(data.query, data.search_results);
         } else if (data.action === "clear_screen") {
-          resetViewport();
+          closePopupTab();
         } else if (data.file_name) {
-          renderDocumentPreview(baseUrl, data);
+          renderDocumentPopup(baseUrl, data);
         }
 
       } catch (err) {
-        statusText.innerText = `CONNECTION ERROR (${err.message})`;
-        addBubble('KEAN', `Koneksi terputus (${err.message}). Pastikan server Codespaces aktif.`);
+        isProcessing = false;
+        showSubtitle(promptText, `Koneksi gagal (${err.message}).`);
       }
     }
 
@@ -565,14 +579,15 @@
     }
 
     function toggleMicPower() {
+      initAudioVisualizer();
       alwaysOn = !alwaysOn;
       isAwake = false;
-      updateCoreVisuals();
       if (alwaysOn) {
         startAlwaysOnListening();
+        setAwakeState(false);
       } else {
         try { recognition.stop(); } catch (e) {}
-        statusText.innerText = 'SENSOR OFFLINE (CLICK CORE)';
+        setAwakeState(false);
       }
     }
 
@@ -583,10 +598,7 @@
       recognition.interimResults = true;
 
       recognition.onstart = () => {
-        updateCoreVisuals();
-        if (!isAwake) {
-          statusText.innerText = 'LISTENING FOR "HALO KEAN"...';
-        }
+        if (!isAwake) setAwakeState(false);
       };
 
       recognition.onend = () => {
@@ -598,8 +610,8 @@
       recognition.onerror = (e) => {
         if (e.error === 'not-allowed') {
           alwaysOn = false;
-          updateCoreVisuals();
-          statusText.innerText = 'MIC PERMISSION DENIED.';
+          ambientHint.innerText = 'KLIK SPECTRUM UNTUK IZIN MIC';
+          ambientHint.style.opacity = '0.8';
         }
       };
 
@@ -619,16 +631,15 @@
         if (!currentSpeech) return;
 
         if (isAwake || WAKE_REGEX.test(currentSpeech)) {
-          statusText.innerText = `> "${currentSpeech.toUpperCase()}"`;
+          showSubtitle(currentSpeech, "", true);
         }
 
         if (finalText) {
           const clean = finalText.trim();
 
           if (isAwake && END_CHAT_REGEX.test(clean)) {
-            addBubble('USER', clean);
-            const bye = 'Baik, sesi dialog ditutup. Panggil saya kapan saja.';
-            addBubble('KEAN', bye);
+            const bye = 'Baik, panggil saya lagi kapan saja.';
+            showSubtitle(clean, bye, false);
             speak(bye, false);
             return;
           }
@@ -638,9 +649,8 @@
             if (commandPart.length > 1) {
               processCommand(commandPart, true);
             } else {
-              addBubble('USER', clean);
-              const greet = 'Ya, sistem siap. Apa perintah Anda?';
-              addBubble('KEAN', greet);
+              const greet = 'Ya, ada yang bisa saya bantu?';
+              showSubtitle(clean, greet, true);
               setAwakeState(true, 15000);
               speak(greet, true);
             }
@@ -650,23 +660,37 @@
         }
       };
 
+      // Aktifkan visualizer audio & mikrofon pada klik pertama di layar
+      document.body.addEventListener('click', () => {
+        initAudioVisualizer();
+        if (alwaysOn && !isSpeaking) startAlwaysOnListening();
+      }, { once: true });
+
       window.addEventListener('load', () => {
-        updateCoreVisuals();
         startAlwaysOnListening();
       });
-    } else {
-      statusText.innerText = 'SPEECH MODULE UNSUPPORTED.';
     }
 
-    function sendText() {
-      const val = textInput.value.trim();
-      if (!val) return;
-      textInput.value = '';
-      processCommand(val, false);
-    }
+    // Shortcut keyboard: Tekan '/' untuk input teks cepat, 'Escape' untuk menutup pop-up tab
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closePopupTab();
+        quickCmdBar.classList.add('hidden');
+      } else if (e.key === '/' && document.activeElement !== textInput && document.activeElement !== serverUrlInput) {
+        e.preventDefault();
+        quickCmdBar.classList.remove('hidden');
+        textInput.focus();
+      }
+    });
 
     textInput.addEventListener('keypress', (e) => {
-      if (e.key === 'Enter') sendText();
+      if (e.key === 'Enter') {
+        const val = textInput.value.trim();
+        if (!val) return;
+        textInput.value = '';
+        quickCmdBar.classList.add('hidden');
+        processCommand(val, false);
+      }
     });
   </script>
 </body>
