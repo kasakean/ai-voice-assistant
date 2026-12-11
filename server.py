@@ -1,5 +1,8 @@
 import os
+import re
 import json
+import urllib.request
+import urllib.parse
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,6 +32,24 @@ class CommandRequest(BaseModel):
     prompt: str
 
 def cari_youtube_id(query: str):
+    # Metode 1: Ambil langsung videoId dari halaman hasil pencarian YouTube (cepat & anti-blokir)
+    try:
+        encoded = urllib.parse.quote_plus(query)
+        url = f"https://www.youtube.com/results?search_query={encoded}"
+        req = urllib.request.Request(url, headers={
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8'
+        })
+        html = urllib.request.urlopen(req, timeout=8).read().decode('utf-8', errors='ignore')
+        video_ids = re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
+        if video_ids:
+            # Hilangkan duplikat dengan tetap menjaga urutan teratas
+            unique_ids = list(dict.fromkeys(video_ids))
+            return unique_ids[0], query.title()
+    except Exception as e:
+        print("Error YouTube Scraper:", e)
+
+    # Metode 2: Fallback yt-dlp
     ydl_opts = {'quiet': True, 'extract_flat': True, 'default_search': 'ytsearch1'}
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -36,7 +57,8 @@ def cari_youtube_id(query: str):
             if 'entries' in info and len(info['entries']) > 0:
                 return info['entries'][0]['id'], info['entries'][0]['title']
     except Exception as e:
-        print("Error YouTube:", e)
+        print("Error yt-dlp:", e)
+
     return None, None
 
 def cari_web(query: str):
@@ -62,12 +84,12 @@ def download_file(filename: str):
 @app.post("/execute")
 def execute_command(req: CommandRequest):
     instruksi_sistem = """
-    Kamu adalah asisten AI pribadi KASAKE AI yang mengontrol layar utama (viewport) di dalam aplikasi web.
+    Kamu adalah KEAN, asisten AI pintar bergaya futuristik yang mengontrol layar utama (HUD viewport).
     Analisis perintah pengguna dan kembalikan HANYA JSON valid:
     {
       "action": "play_youtube" | "pause_youtube" | "resume_youtube" | "search_web" | "make_excel" | "make_ppt" | "make_pdf" | "clear_screen" | "chat",
       "query": "kata kunci pencarian atau topik dokumen",
-      "reply": "kalimat balasan singkat, cerdas, dan natural dalam bahasa Indonesia untuk diucapkan ke pengguna",
+      "reply": "kalimat balasan singkat, cerdas, elegan, dan natural dalam bahasa Indonesia untuk diucapkan ke pengguna",
       "doc_data": {
         "title": "Judul dokumen",
         "rows": [{"Kolom1": "Isi1", "Kolom2": "Isi2"}],
@@ -109,25 +131,20 @@ def execute_command(req: CommandRequest):
             print(f"[ERROR GEMINI - {nama_model}]: {e}")
             continue
 
-    # FALLBACK LOKAL: Jika semua API Gemini sibuk/error, tetap jalankan perintah dasar secara otomatis
+    # FALLBACK LOKAL
     if not response:
         teks = req.prompt.lower()
-        
         if any(k in teks for k in ["jeda", "pause", "stop"]):
-            return {"action": "pause_youtube", "query": "", "reply": "Video dijeda."}
-            
+            return {"action": "pause_youtube", "query": "", "reply": "Pemutaran dijeda."}
         elif any(k in teks for k in ["lanjut", "resume", "play lagi"]):
-            return {"action": "resume_youtube", "query": "", "reply": "Melanjutkan video."}
-            
+            return {"action": "resume_youtube", "query": "", "reply": "Melanjutkan pemutaran."}
         elif any(k in teks for k in ["bersihkan layar", "tutup layar", "hapus layar"]):
-            return {"action": "clear_screen", "query": "", "reply": "Layar utama dibersihkan."}
-            
+            return {"action": "clear_screen", "query": "", "reply": "Layar utama telah dibersihkan."}
         elif any(k in teks for k in ["putar", "youtube", "lagu", "musik", "video"]):
             kata_kunci = teks
             for kata in ["tolong", "putarkan", "putar", "lagu", "video", "youtube", "di"]:
                 kata_kunci = kata_kunci.replace(kata, "")
             kata_kunci = " ".join(kata_kunci.split())
-            
             video_id, video_title = cari_youtube_id(kata_kunci)
             return {
                 "action": "play_youtube",
@@ -136,7 +153,6 @@ def execute_command(req: CommandRequest):
                 "video_title": video_title,
                 "reply": f"Memutar {video_title or kata_kunci} di layar utama."
             }
-            
         elif "cari" in teks:
             kata_kunci = teks.replace("tolong", "").replace("carikan", "").replace("cari", "").strip()
             return {
@@ -145,11 +161,10 @@ def execute_command(req: CommandRequest):
                 "search_results": cari_web(kata_kunci),
                 "reply": f"Menampilkan hasil pencarian untuk {kata_kunci}."
             }
-
         return {
             "action": "chat",
             "query": "",
-            "reply": "Maaf, koneksi ke otak Gemini sedang terganggu. Cek log terminal untuk detailnya."
+            "reply": "Sistem inti sedang sibuk, silakan ulangi beberapa saat lagi."
         }
 
     hasil = json.loads(response.text)
@@ -157,7 +172,6 @@ def execute_command(req: CommandRequest):
     query = hasil.get("query", "")
     doc_data = hasil.get("doc_data", {})
 
-    # 1. Eksekusi YouTube Embed
     if action == "play_youtube":
         video_id, video_title = cari_youtube_id(query)
         hasil["video_id"] = video_id
@@ -165,14 +179,12 @@ def execute_command(req: CommandRequest):
         if video_title:
             hasil["reply"] = f"Memutar {video_title} di layar utama."
 
-    # 2. Eksekusi Pencarian Web di Dalam Aplikasi
     elif action == "search_web":
         hasil["search_results"] = cari_web(query)
 
-    # 3. Eksekusi Pembuatan Dokumen
     elif action == "make_excel":
         file_name = "Laporan_AI.xlsx"
-        rows = doc_data.get("rows") or [{"Topik": query, "Keterangan": "Dibuat oleh KASAKE AI"}]
+        rows = doc_data.get("rows") or [{"Topik": query, "Keterangan": "Dibuat oleh KEAN AI"}]
         df = pd.DataFrame(rows)
         df.to_excel(file_name, index=False)
         hasil["file_name"] = file_name
@@ -183,7 +195,7 @@ def execute_command(req: CommandRequest):
         prs = Presentation()
         title_slide = prs.slides.add_slide(prs.slide_layouts[0])
         title_slide.shapes.title.text = doc_data.get("title", query).title()
-        title_slide.placeholders[1].text = "Disusun otomatis oleh KASAKE AI"
+        title_slide.placeholders[1].text = "Disusun otomatis oleh KEAN AI"
         slides = doc_data.get("slides", [])
         for s in slides:
             slide = prs.slides.add_slide(prs.slide_layouts[1])
