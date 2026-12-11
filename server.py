@@ -22,11 +22,8 @@ from duckduckgo_search import DDGS
 load_dotenv()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 # Timeout 20 detik per panggilan agar server tidak menggantung (proxy Codespaces bisa memutus koneksi)
-# Key berawalan "AQ." adalah Vertex AI Express Mode API Key sehingga perlu vertexai=True
-is_vertex_key = GEMINI_API_KEY.startswith("AQ.")
 client = (
     genai.Client(
-        vertexai=is_vertex_key,
         api_key=GEMINI_API_KEY,
         http_options=types.HttpOptions(timeout=20000),
     )
@@ -112,6 +109,35 @@ def download_file(filename: str):
     if os.path.exists(filename):
         return FileResponse(path=filename, filename=filename, media_type='application/octet-stream')
     return {"error": "File tidak ditemukan"}
+
+def _call_gemini_rest(model_name: str, system_instruction: str, history_turns: list, user_prompt: str) -> str:
+    """Direct REST call to generativelanguage.googleapis.com using x-goog-api-key (supports AQ. keys on older SDKs)."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+    contents = [
+        {"role": role_name, "parts": [{"text": msg_text}]}
+        for role_name, msg_text in history_turns
+    ]
+    contents.append({"role": "user", "parts": [{"text": user_prompt}]})
+    payload = {
+        "system_instruction": {"parts": [{"text": system_instruction}]},
+        "contents": contents,
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0.85,
+        },
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": GEMINI_API_KEY,
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+        return data["candidates"][0]["content"]["parts"][0]["text"]
 
 def _parse_gemini_json(raw_text: str) -> dict:
     """Parse JSON response from Gemini, stripping markdown fences if present."""
@@ -202,7 +228,7 @@ def _fast_local_command(prompt_text: str):
         return {"action": "chat", "query": "", "reply": reply}
 
     # Identitas & obrolan ringan
-    if re.search(r"\b(siapa kamu|kamu siapa|nama kamu|siapa namamu|namamu siapa|kenalkan diri|tentang dirimu|tentang kamu)\b", teks_polos):
+    if re.search(r"\b(siapa kamu|siapakah kamu|kamu siapa|nama kamu|siapa namamu|siapakah namamu|namamu siapa|kenalkan diri|tentang dirimu|tentang kamu)\b", teks_polos):
         reply = "Nama saya KEAN, asisten suara AI Anda. Kita bisa ngobrol santai, tanya jawab apa saja, atau saya bantu putar YouTube, cari info web, dan buat dokumen."
         _simpan_riwayat(prompt_text, reply)
         return {"action": "chat", "query": "", "reply": reply}
@@ -323,7 +349,7 @@ def execute_command(req: CommandRequest):
     ]
 
     global last_gemini_error
-    response = None
+    response_text = None
     error_terakhir = ""
     if client is None:
         error_terakhir = "GEMINI_API_KEY belum diatur di .env"
@@ -341,7 +367,7 @@ def execute_command(req: CommandRequest):
                         )
                     )
                     if res and getattr(res, "text", None):
-                        response = res
+                        response_text = res.text
                         last_gemini_error = ""
                         break
                     error_terakhir = f"Respons kosong dari {nama_model}"
@@ -349,18 +375,33 @@ def execute_command(req: CommandRequest):
                     error_terakhir = str(e)
                     print(f"[ERROR GEMINI - {nama_model} (try {percobaan + 1})]: {e}")
                     err_upper = error_terakhir.upper()
+                    # Jika SDK gagal autentikasi (misal versi SDK lama untuk key AQ.), coba REST x-goog-api-key
+                    if any(k in err_upper for k in ["401", "UNAUTHENTICATED", "API_KEY", "ACCESS_TOKEN_TYPE_UNSUPPORTED"]):
+                        try:
+                            rest_text = _call_gemini_rest(nama_model, instruksi_sistem, riwayat_obrolan[-12:], req.prompt)
+                            if rest_text:
+                                response_text = rest_text
+                                last_gemini_error = ""
+                                break
+                        except urllib.error.HTTPError as he:
+                            body_err = he.read().decode("utf-8", errors="ignore")
+                            error_terakhir = f"REST {he.code}: {body_err[:200]}"
+                            print(f"[ERROR GEMINI REST - {nama_model}]: {error_terakhir}")
+                        except Exception as re_err:
+                            error_terakhir = str(re_err)
+                            print(f"[ERROR GEMINI REST - {nama_model}]: {re_err}")
                     # Retry sekali dengan jeda singkat jika terkena rate limit / server sibuk sementara
                     if percobaan == 0 and any(k in err_upper for k in ["429", "RESOURCE_EXHAUSTED", "503", "UNAVAILABLE", "DEADLINE_EXCEEDED"]):
                         time.sleep(0.8)
                         continue
                     break
-            if response is not None:
+            if response_text is not None:
                 break
-    if response is None:
+    if response_text is None:
         last_gemini_error = error_terakhir
 
     # FALLBACK PINTAR: Jika API Gemini terkena limit kuota / API Key bermasalah
-    if not response:
+    if not response_text:
         teks = req.prompt.lower()
         if any(k in teks for k in ["jeda", "pause", "stop"]):
             return {"action": "pause_youtube", "query": "", "reply": "Pemutaran dijeda."}
@@ -405,7 +446,7 @@ def execute_command(req: CommandRequest):
                 "reply": reply
             }
 
-    hasil = _parse_gemini_json(response.text)
+    hasil = _parse_gemini_json(response_text)
     action = hasil.get("action", "chat")
     query = hasil.get("query", "")
     reply = _clean_tts_text(hasil.get("reply", ""))
