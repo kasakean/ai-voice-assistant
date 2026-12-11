@@ -4,6 +4,7 @@ import json
 import time
 import urllib.request
 import urllib.parse
+from datetime import datetime
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -104,22 +105,107 @@ def _parse_gemini_json(raw_text: str) -> dict:
         pass
     return {"action": "chat", "query": "", "reply": cleaned}
 
+def _clean_tts_text(text: str) -> str:
+    """Remove markdown formatting so replies sound natural when spoken aloud."""
+    if not text:
+        return ""
+    cleaned = re.sub(r"[*_`#]+", "", text)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+def _simpan_riwayat(user_msg: str, ai_reply: str):
+    global riwayat_obrolan
+    riwayat_obrolan.append(f"User: {user_msg}")
+    riwayat_obrolan.append(f"KEAN: {ai_reply}")
+    if len(riwayat_obrolan) > 16:
+        riwayat_obrolan = riwayat_obrolan[-16:]
+
+def _coba_hitung_sederhana(teks: str):
+    """Evaluate simple arithmetic questions locally (e.g. '12 tambah 8', '25 * 4')."""
+    ekspresi = teks.lower()
+    ekspresi = re.sub(r"\b(berapa|hasil|dari|hitung|hitungkan|tolong)\b", " ", ekspresi)
+    pengganti = [
+        (r"\bditambah\b|\btambah\b|\bplus\b", "+"),
+        (r"\bdikurangi\b|\bdikurang\b|\bkurang\b|\bminus\b", "-"),
+        (r"\bdikali\b|\bkali\b", "*"),
+        (r"\bdibagi\b|\bbagi\b", "/"),
+        (r"\bx\b", "*"),
+    ]
+    for pola, op in pengganti:
+        ekspresi = re.sub(pola, f" {op} ", ekspresi)
+    ekspresi = ekspresi.replace(",", ".").strip()
+
+    m = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*([+\-*/])\s*(-?\d+(?:\.\d+)?)", ekspresi)
+    if not m:
+        return None
+    a, op, b = float(m.group(1)), m.group(2), float(m.group(3))
+    if op == "/" and b == 0:
+        return "Angka tidak bisa dibagi dengan nol."
+    hasil = a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b
+    hasil_str = str(int(hasil)) if hasil.is_integer() else f"{hasil:.4f}".rstrip("0").rstrip(".")
+    return f"Hasilnya adalah {hasil_str}."
+
 def _fast_local_command(prompt_text: str):
-    """Handle simple greetings and direct playback/screen commands locally without spending Gemini quota."""
-    teks = re.sub(r"[^\w\s]", "", prompt_text.lower()).strip()
-    if not teks:
+    """Handle simple greetings, small talk, time/date, basic math, and playback/screen commands locally."""
+    teks = re.sub(r"[^\w\s+\-*/.,?]", "", prompt_text.lower()).strip()
+    teks_polos = re.sub(r"[^\w\s]", "", prompt_text.lower()).strip()
+    if not teks_polos:
         return {"action": "chat", "query": "", "reply": "Ya, ada yang bisa saya bantu?"}
 
     sapaan_regex = r"^(?:halo|hallo|hai|hey|hei|oke|ok|tes|test|selamat\s+(?:pagi|siang|sore|malam))(?:\s+(?:kean|kian|keyan|keano|pean|pian|kevin|ken|can))?$"
-    if re.match(sapaan_regex, teks):
-        return {"action": "chat", "query": "", "reply": "Halo! Ada yang bisa saya bantu hari ini?"}
+    if re.match(sapaan_regex, teks_polos):
+        reply = "Halo! Ada yang bisa saya bantu hari ini?"
+        _simpan_riwayat(prompt_text, reply)
+        return {"action": "chat", "query": "", "reply": reply}
 
-    if teks in {"jeda", "pause", "stop", "jeda video", "pause video", "stop video"}:
+    if teks_polos in {"jeda", "pause", "stop", "jeda video", "pause video", "stop video"}:
         return {"action": "pause_youtube", "query": "", "reply": "Pemutaran dijeda."}
-    if teks in {"lanjut", "lanjutkan", "resume", "play lagi", "lanjutkan video"}:
+    if teks_polos in {"lanjut", "lanjutkan", "resume", "play lagi", "lanjutkan video"}:
         return {"action": "resume_youtube", "query": "", "reply": "Melanjutkan pemutaran."}
-    if teks in {"bersihkan layar", "tutup layar", "hapus layar", "clear screen"}:
+    if teks_polos in {"bersihkan layar", "tutup layar", "hapus layar", "clear screen"}:
         return {"action": "clear_screen", "query": "", "reply": "Layar utama telah dibersihkan."}
+
+    # Pertanyaan waktu & tanggal lokal
+    sekarang = datetime.now()
+    hari_id = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"][sekarang.weekday()]
+    bulan_id = ["", "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"][sekarang.month]
+
+    if re.search(r"\b(jam berapa|pukul berapa|waktu sekarang)\b", teks_polos):
+        reply = f"Sekarang pukul {sekarang.strftime('%H:%M')}."
+        _simpan_riwayat(prompt_text, reply)
+        return {"action": "chat", "query": "", "reply": reply}
+
+    if re.search(r"\b(tanggal berapa|hari apa|hari ini tanggal)\b", teks_polos):
+        reply = f"Hari ini hari {hari_id}, {sekarang.day} {bulan_id} {sekarang.year}."
+        _simpan_riwayat(prompt_text, reply)
+        return {"action": "chat", "query": "", "reply": reply}
+
+    # Identitas & obrolan ringan
+    if re.search(r"\b(siapa kamu|kamu siapa|nama kamu siapa|siapa namamu)\b", teks_polos):
+        reply = "Saya KEAN, asisten suara AI Anda. Kita bisa ngobrol santai, tanya jawab hal simpel maupun teknis, atau saya bantu putar YouTube, cari info web, dan buat dokumen."
+        _simpan_riwayat(prompt_text, reply)
+        return {"action": "chat", "query": "", "reply": reply}
+
+    if re.search(r"\b(apa kabar|gimana kabarnya|bagaimana kabarmu|lagi apa|lagi ngapain)\b", teks_polos):
+        reply = "Kabar saya baik dan sistem berjalan optimal! Kamu sendiri gimana, ada yang mau dibahas atau dikerjakan?"
+        _simpan_riwayat(prompt_text, reply)
+        return {"action": "chat", "query": "", "reply": reply}
+
+    if re.search(r"^(?:terima kasih|makasih|thanks|thank you)(?:\s+(?:kean|kian|banyak))?$", teks_polos):
+        reply = "Sama-sama! Kalau ada yang mau ditanyakan atau diobrolin lagi, langsung saja ya."
+        _simpan_riwayat(prompt_text, reply)
+        return {"action": "chat", "query": "", "reply": reply}
+
+    if re.search(r"\b(kamu bisa apa|bisa ngapain aja|fitur kamu)\b", teks_polos):
+        reply = "Saya bisa diajak ngobrol santai, menjawab pertanyaan pengetahuan umum, menghitung cepat, memutar video YouTube, mencari artikel web, sampai membuat file Excel, PowerPoint, dan PDF."
+        _simpan_riwayat(prompt_text, reply)
+        return {"action": "chat", "query": "", "reply": reply}
+
+    # Perhitungan matematika sederhana
+    hasil_hitung = _coba_hitung_sederhana(teks)
+    if hasil_hitung is not None:
+        _simpan_riwayat(prompt_text, hasil_hitung)
+        return {"action": "chat", "query": "", "reply": hasil_hitung}
 
     return None
 
@@ -131,28 +217,30 @@ def execute_command(req: CommandRequest):
     if local_hit is not None:
         return local_hit
 
-    instruksi_sistem = """
-    Kamu adalah KEAN, asisten AI pintar yang ramah, cerdas, dan natural seperti di film sci-fi.
+    waktu_sekarang = datetime.now().strftime("%A, %d %B %Y %H:%M")
+    instruksi_sistem = f"""
+    Kamu adalah KEAN, asisten AI pintar yang ramah, cerdas, humoris seperlunya, dan natural seperti teman ngobrol di film sci-fi.
+    Waktu sistem saat ini: {waktu_sekarang}.
     Kamu bisa melakukan DUA hal utama:
-    1. Menjawab pertanyaan, berdiskusi, memberi ide, menjelaskan sesuatu, atau mengobrol santai secara langsung lewat suara.
+    1. Mengobrol santai, menjawab pertanyaan simpel maupun mendalam, berdiskusi, memberi ide, dan menjelaskan sesuatu secara langsung lewat suara.
     2. Mengontrol layar utama (HUD) untuk memutar YouTube, mencari artikel web, atau membuat file Excel, PowerPoint, dan PDF.
 
     Kembalikan HANYA JSON valid dengan format:
-    {
+    {{
       "action": "chat" | "play_youtube" | "pause_youtube" | "resume_youtube" | "search_web" | "make_excel" | "make_ppt" | "make_pdf" | "clear_screen",
       "query": "kata kunci jika butuh pencarian/media/dokumen",
-      "reply": "jawaban lengkap namun ringkas (2-4 kalimat natural) dalam bahasa Indonesia yang enak didengar saat dibacakan suara (hindari simbol markdown seperti ** atau # di dalam reply)",
-      "doc_data": {
+      "reply": "jawaban yang jelas, natural, dan enak didengar saat dibacakan suara (2-4 kalimat, tanpa simbol markdown seperti ** atau #)",
+      "doc_data": {{
         "title": "Judul dokumen",
-        "rows": [{"Kolom1": "Isi1", "Kolom2": "Isi2"}],
-        "slides": [{"title": "Judul Slide", "content": "Isi poin-poin slide"}],
+        "rows": [{{"Kolom1": "Isi1", "Kolom2": "Isi2"}}],
+        "slides": [{{"title": "Judul Slide", "content": "Isi poin-poin slide"}}],
         "paragraphs": ["Paragraf 1", "Paragraf 2"]
-      }
-    }
+      }}
+    }}
 
     Aturan pemilihan action:
-    - "chat": WAJIB pilih ini jika pengguna bertanya ("apa itu...", "kenapa...", "siapa...", "gimana cara...", "jelaskan...", "menurutmu..."), meminta saran/ide, atau sekadar menyapa dan mengobrol. Jawab pertanyaannya langsung dengan informatif di field "reply"!
-    - "play_youtube": HANYA jika pengguna menyuruh memutar lagu, musik, atau video YouTube.
+    - "chat": WAJIB pilih ini untuk semua pertanyaan ("apa itu...", "kenapa...", "siapa...", "gimana cara...", "apakah...", "jelaskan...", "menurutmu..."), obrolan santai, curhat, minta saran/ide, atau candaan. Jawab langsung dengan cerdas dan hangat di field "reply"!
+    - "play_youtube": HANYA jika pengguna jelas-jelas menyuruh memutar lagu, musik, atau video YouTube (misal "putar lagu...", "bukakan video..."). Jika pengguna hanya bertanya soal YouTube (misal "apakah kamu membuka YouTube?"), tetap pilih "chat".
     - "pause_youtube" / "resume_youtube": jika pengguna menyuruh jeda atau lanjutkan video.
     - "search_web": HANYA jika pengguna secara eksplisit menyuruh membuka/mencari daftar link berita atau website di layar.
     - "make_excel" / "make_ppt" / "make_pdf": jika pengguna menyuruh membuat file dokumen tersebut.
@@ -162,7 +250,7 @@ def execute_command(req: CommandRequest):
     # Susun konteks riwayat percakapan terakhir agar bisa ngobrol nyambung
     konteks_chat = ""
     if riwayat_obrolan:
-        konteks_chat = "Riwayat percakapan sebelumnya:\n" + "\n".join(riwayat_obrolan[-6:]) + "\n\n"
+        konteks_chat = "Riwayat percakapan sebelumnya:\n" + "\n".join(riwayat_obrolan[-10:]) + "\n\n"
     prompt_lengkap = f"{konteks_chat}User sekarang: {req.prompt}"
 
     # Daftar model resmi Gemini API yang stabil & cepat
@@ -214,7 +302,7 @@ def execute_command(req: CommandRequest):
             return {"action": "resume_youtube", "query": "", "reply": "Melanjutkan pemutaran."}
         elif any(k in teks for k in ["bersihkan layar", "tutup layar", "hapus layar"]):
             return {"action": "clear_screen", "query": "", "reply": "Layar utama telah dibersihkan."}
-        elif any(k in teks for k in ["putar", "youtube", "lagu", "musik", "video"]):
+        elif re.search(r"\b(putarkan|putar|mainkan|setel)\b", teks) and not re.search(r"\b(apakah|apa|kenapa|mengapa)\b", teks):
             kata_kunci = teks
             for kata in ["tolong", "putarkan", "putar", "lagu", "video", "youtube", "di"]:
                 kata_kunci = kata_kunci.replace(kata, "")
@@ -249,14 +337,12 @@ def execute_command(req: CommandRequest):
     hasil = _parse_gemini_json(response.text)
     action = hasil.get("action", "chat")
     query = hasil.get("query", "")
-    reply = hasil.get("reply", "")
+    reply = _clean_tts_text(hasil.get("reply", ""))
+    hasil["reply"] = reply
     doc_data = hasil.get("doc_data", {})
 
     # Simpan ke memori percakapan
-    riwayat_obrolan.append(f"User: {req.prompt}")
-    riwayat_obrolan.append(f"KEAN: {reply}")
-    if len(riwayat_obrolan) > 12:
-        riwayat_obrolan = riwayat_obrolan[-12:]
+    _simpan_riwayat(req.prompt, reply)
 
     if action == "play_youtube":
         video_id, video_title = cari_youtube_id(query)
