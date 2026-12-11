@@ -95,6 +95,12 @@ def _teks_latin_valid(text: str) -> bool:
     latin_chars = len(re.findall(r"[A-Za-zÀ-ÿ0-9\s.,!?()-]", text))
     return (latin_chars / len(text)) > 0.85
 
+@app.on_event("startup")
+def _warmup_model_list():
+    # Siapkan daftar model saat server menyala agar request pertama tidak lambat
+    if client is not None:
+        _get_daftar_model()
+
 @app.get("/health")
 def health_check():
     return {
@@ -140,6 +146,19 @@ def _call_gemini_rest(model_name: str, system_instruction: str, history_turns: l
         return data["candidates"][0]["content"]["parts"][0]["text"]
 
 _model_cache = []
+_thinking_off_supported = True
+
+def _tandai_model_berhasil(nama_model: str):
+    """Pindahkan model yang berhasil ke urutan pertama agar request berikutnya langsung memakainya."""
+    global _model_cache
+    if nama_model in _model_cache and _model_cache[0] != nama_model:
+        _model_cache.remove(nama_model)
+        _model_cache.insert(0, nama_model)
+
+def _buang_model(nama_model: str):
+    global _model_cache
+    if nama_model in _model_cache:
+        _model_cache.remove(nama_model)
 
 def _get_daftar_model() -> list:
     """Urutan model: GEMINI_MODEL dari .env (jika ada), lalu model terbaru, lalu hasil auto-deteksi dari API."""
@@ -378,27 +397,43 @@ def execute_command(req: CommandRequest):
     if client is None:
         error_terakhir = "GEMINI_API_KEY belum diatur di .env"
     else:
+        global _thinking_off_supported
         for nama_model in daftar_model:
-            for percobaan in range(2):
+            for percobaan in range(3):
                 try:
+                    t0 = time.time()
+                    config_kwargs = dict(
+                        system_instruction=instruksi_sistem,
+                        response_mime_type="application/json",
+                        temperature=0.85,
+                    )
+                    # Matikan mode "thinking" agar jawaban obrolan jauh lebih cepat
+                    if _thinking_off_supported:
+                        config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
                     res = client.models.generate_content(
                         model=nama_model,
                         contents=contents_turns,
-                        config=types.GenerateContentConfig(
-                            system_instruction=instruksi_sistem,
-                            response_mime_type="application/json",
-                            temperature=0.85,
-                        )
+                        config=types.GenerateContentConfig(**config_kwargs)
                     )
                     if res and getattr(res, "text", None):
                         response_text = res.text
                         last_gemini_error = ""
+                        _tandai_model_berhasil(nama_model)
+                        print(f"[GEMINI OK] {nama_model} dalam {time.time() - t0:.1f} detik")
                         break
                     error_terakhir = f"Respons kosong dari {nama_model}"
                 except Exception as e:
                     error_terakhir = str(e)
                     print(f"[ERROR GEMINI - {nama_model} (try {percobaan + 1})]: {e}")
                     err_upper = error_terakhir.upper()
+                    # Model tidak mendukung pengaturan thinking -> nonaktifkan lalu coba lagi
+                    if _thinking_off_supported and ("THINKING" in err_upper or "BUDGET" in err_upper):
+                        _thinking_off_supported = False
+                        continue
+                    # Model sudah tidak tersedia -> buang dari daftar agar request berikutnya tidak membuang waktu
+                    if "404" in err_upper or "NOT_FOUND" in err_upper:
+                        _buang_model(nama_model)
+                        break
                     # Jika SDK gagal autentikasi (misal versi SDK lama untuk key AQ.), coba REST x-goog-api-key
                     if any(k in err_upper for k in ["401", "UNAUTHENTICATED", "API_KEY", "ACCESS_TOKEN_TYPE_UNSUPPORTED"]):
                         try:
