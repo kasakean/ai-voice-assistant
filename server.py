@@ -337,6 +337,7 @@ def _fast_local_command(prompt_text: str):
 @app.post("/execute")
 def execute_command(req: CommandRequest):
     global riwayat_obrolan
+    print(f"[REQUEST] '{req.prompt}' diterima {datetime.now().strftime('%H:%M:%S')}")
 
     local_hit = _fast_local_command(req.prompt)
     if local_hit is not None:
@@ -424,7 +425,7 @@ def execute_command(req: CommandRequest):
                     error_terakhir = f"Respons kosong dari {nama_model}"
                 except Exception as e:
                     error_terakhir = str(e)
-                    print(f"[ERROR GEMINI - {nama_model} (try {percobaan + 1})]: {e}")
+                    print(f"[ERROR GEMINI - {nama_model} (try {percobaan + 1}) setelah {time.time() - t0:.1f} detik]: {e}")
                     err_upper = error_terakhir.upper()
                     # Model tidak mendukung pengaturan thinking -> nonaktifkan lalu coba lagi
                     if _thinking_off_supported and ("THINKING" in err_upper or "BUDGET" in err_upper):
