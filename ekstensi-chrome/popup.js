@@ -47,7 +47,7 @@ recognition.onresult = async (event) => {
   // 4. PEMBUATAN DOKUMEN & INTEGRASI APLIKASI (Kirim ke Backend Python)
   else if (command.includes("buat excel") || command.includes("buat ppt") || command.includes("buat pdf")) {
     statusText.innerText = "Memproses dokumen via AI...";
-    await fetch('http://localhost:8000/execute', {
+    await fetch('https://orange-adventure-5gvq9p6pj75jcvppp-8000.app.github.dev/', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt: command })
