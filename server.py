@@ -19,7 +19,8 @@ from duckduckgo_search import DDGS
 
 load_dotenv()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+# Timeout 20 detik per panggilan agar server tidak menggantung (proxy Codespaces bisa memutus koneksi)
+client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(timeout=20000)) if GEMINI_API_KEY else None
 
 app = FastAPI()
 
@@ -52,7 +53,7 @@ def cari_youtube_id(query: str):
     except Exception as e:
         print("Error YouTube Scraper:", e)
 
-    ydl_opts = {'quiet': True, 'extract_flat': True, 'default_search': 'ytsearch1'}
+    ydl_opts = {'quiet': True, 'extract_flat': True, 'default_search': 'ytsearch1', 'socket_timeout': 8}
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(query, download=False)

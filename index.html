@@ -534,12 +534,16 @@
       isProcessing = true;
       showSubtitle(promptText, "Memproses...", true);
 
+      const controller = new AbortController();
+      const reqTimeout = setTimeout(() => controller.abort(), 60000);
       try {
         const res = await fetch(`${baseUrl}/execute`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt: promptText })
+          body: JSON.stringify({ prompt: promptText }),
+          signal: controller.signal
         });
+        clearTimeout(reqTimeout);
 
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
@@ -565,8 +569,23 @@
         }
 
       } catch (err) {
+        clearTimeout(reqTimeout);
         isProcessing = false;
-        showSubtitle(promptText, `Koneksi gagal (${err.message}).`);
+        let pesan = `Koneksi gagal (${err.message}).`;
+        if (err.name === 'AbortError') {
+          pesan = 'Server terlalu lama merespons (timeout 60 detik).';
+        } else {
+          // Cek apakah server bisa dijangkau sama sekali
+          try {
+            const h = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(8000) });
+            pesan = h.ok
+              ? 'Server aktif, tapi permintaan gagal/terputus. Cek log terminal server.py.'
+              : `Server merespons HTTP ${h.status}.`;
+          } catch (_) {
+            pesan = 'Server tidak terjangkau. Pastikan server.py berjalan, Codespace aktif, dan port 8000 diset Public.';
+          }
+        }
+        showSubtitle(promptText, pesan);
       }
     }
 
