@@ -184,7 +184,7 @@
     let dataArray = null;
     let micLevel = 0;
 
-    const WAKE_REGEX = /^(?:halo|hallo|hai|hey|hei|oke|ok)?\s*(?:kean|kian|keyan|keano|kevin|ken|can)\b[,.\s]*/i;
+    const WAKE_REGEX = /^(?:halo|hallo|hai|hey|hei|oke|ok)?\s*(?:kean|kian|keyan|keano|pean|pian|gian|dean|tian|kevin|ken|can)\b[,.\s]*/i;
     const END_CHAT_REGEX = /^(?:cukup|selesai|udah|sudah|makasih|terima kasih|stop ngobrol|diam)\b/i;
     const CLOSE_TAB_REGEX = /(?:tutup layar|tutup tab|bersihkan layar|tutup tampilan|close tab)/i;
 
@@ -654,7 +654,7 @@
               setAwakeState(true, 15000);
               speak(greet, true);
             }
-          } else if (isAwake) {
+          } else if (isAwake && clean.length > 1) {
             processCommand(clean, true);
           }
         }

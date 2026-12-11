@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import time
 import urllib.request
 import urllib.parse
 from dotenv import load_dotenv
@@ -17,7 +18,8 @@ import yt_dlp
 from duckduckgo_search import DDGS
 
 load_dotenv()
-client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 app = FastAPI()
 
@@ -75,15 +77,58 @@ def cari_web(query: str):
         print("Error Search:", e)
     return hasil_list
 
+@app.get("/health")
+def health_check():
+    return {
+        "status": "ok",
+        "gemini_configured": bool(GEMINI_API_KEY),
+    }
+
 @app.get("/download/{filename}")
 def download_file(filename: str):
     if os.path.exists(filename):
         return FileResponse(path=filename, filename=filename, media_type='application/octet-stream')
     return {"error": "File tidak ditemukan"}
 
+def _parse_gemini_json(raw_text: str) -> dict:
+    """Parse JSON response from Gemini, stripping markdown fences if present."""
+    cleaned = (raw_text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE | re.DOTALL).strip()
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+    return {"action": "chat", "query": "", "reply": cleaned}
+
+def _fast_local_command(prompt_text: str):
+    """Handle simple greetings and direct playback/screen commands locally without spending Gemini quota."""
+    teks = re.sub(r"[^\w\s]", "", prompt_text.lower()).strip()
+    if not teks:
+        return {"action": "chat", "query": "", "reply": "Ya, ada yang bisa saya bantu?"}
+
+    sapaan_regex = r"^(?:halo|hallo|hai|hey|hei|oke|ok|tes|test|selamat\s+(?:pagi|siang|sore|malam))(?:\s+(?:kean|kian|keyan|keano|pean|pian|kevin|ken|can))?$"
+    if re.match(sapaan_regex, teks):
+        return {"action": "chat", "query": "", "reply": "Halo! Ada yang bisa saya bantu hari ini?"}
+
+    if teks in {"jeda", "pause", "stop", "jeda video", "pause video", "stop video"}:
+        return {"action": "pause_youtube", "query": "", "reply": "Pemutaran dijeda."}
+    if teks in {"lanjut", "lanjutkan", "resume", "play lagi", "lanjutkan video"}:
+        return {"action": "resume_youtube", "query": "", "reply": "Melanjutkan pemutaran."}
+    if teks in {"bersihkan layar", "tutup layar", "hapus layar", "clear screen"}:
+        return {"action": "clear_screen", "query": "", "reply": "Layar utama telah dibersihkan."}
+
+    return None
+
 @app.post("/execute")
 def execute_command(req: CommandRequest):
     global riwayat_obrolan
+
+    local_hit = _fast_local_command(req.prompt)
+    if local_hit is not None:
+        return local_hit
 
     instruksi_sistem = """
     Kamu adalah KEAN, asisten AI pintar yang ramah, cerdas, dan natural seperti di film sci-fi.
@@ -126,24 +171,38 @@ def execute_command(req: CommandRequest):
         "gemini-2.0-flash",
         "gemini-2.5-pro"
     ]
-    
+
     response = None
     error_terakhir = ""
-    for nama_model in daftar_model:
-        try:
-            response = client.models.generate_content(
-                model=nama_model,
-                contents=prompt_lengkap,
-                config=types.GenerateContentConfig(
-                    system_instruction=instruksi_sistem,
-                    response_mime_type="application/json"
-                )
-            )
-            break
-        except Exception as e:
-            error_terakhir = str(e)
-            print(f"[ERROR GEMINI - {nama_model}]: {e}")
-            continue
+    if client is None:
+        error_terakhir = "GEMINI_API_KEY belum diatur di .env"
+    else:
+        for nama_model in daftar_model:
+            for percobaan in range(2):
+                try:
+                    res = client.models.generate_content(
+                        model=nama_model,
+                        contents=prompt_lengkap,
+                        config=types.GenerateContentConfig(
+                            system_instruction=instruksi_sistem,
+                            response_mime_type="application/json"
+                        )
+                    )
+                    if res and getattr(res, "text", None):
+                        response = res
+                        break
+                    error_terakhir = f"Respons kosong dari {nama_model}"
+                except Exception as e:
+                    error_terakhir = str(e)
+                    print(f"[ERROR GEMINI - {nama_model} (try {percobaan + 1})]: {e}")
+                    err_upper = error_terakhir.upper()
+                    # Retry sekali dengan jeda singkat jika terkena rate limit / server sibuk sementara
+                    if percobaan == 0 and any(k in err_upper for k in ["429", "RESOURCE_EXHAUSTED", "503", "UNAVAILABLE", "DEADLINE_EXCEEDED"]):
+                        time.sleep(0.8)
+                        continue
+                    break
+            if response is not None:
+                break
 
     # FALLBACK PINTAR: Jika API Gemini terkena limit kuota / API Key bermasalah
     if not response:
@@ -168,22 +227,25 @@ def execute_command(req: CommandRequest):
                 "reply": f"Memutar {video_title or kata_kunci} di layar utama."
             }
         else:
-            # Jika pengguna bertanya tapi Gemini API gagal, cari jawabannya lewat DuckDuckGo!
-            hasil_cari = cari_web(req.prompt)
-            if hasil_cari:
-                ringkasan = hasil_cari[0].get("body", "")
-                return {
-                    "action": "chat",
-                    "query": req.prompt,
-                    "reply": f"Berdasarkan informasi yang saya temukan: {ringkasan}"
-                }
+            # Gunakan DuckDuckGo hanya jika prompt berupa pertanyaan/pencarian nyata
+            kata_tanya = ["apa", "siapa", "kapan", "dimana", "di mana", "kenapa", "mengapa", "bagaimana", "gimana", "berapa", "jelaskan", "cari", "artinya"]
+            if any(k in teks for k in kata_tanya) or len(teks.split()) >= 4:
+                hasil_cari = cari_web(req.prompt)
+                if hasil_cari:
+                    ringkasan = hasil_cari[0].get("body", "")
+                    if ringkasan:
+                        return {
+                            "action": "chat",
+                            "query": req.prompt,
+                            "reply": f"Berdasarkan informasi yang saya temukan: {ringkasan}"
+                        }
             return {
                 "action": "chat",
                 "query": "",
-                "reply": f"Koneksi ke otak AI terkendala. Detail error: {error_terakhir[:80]}"
+                "reply": f"Koneksi ke otak AI terkendala. Detail error: {error_terakhir[:120]}"
             }
 
-    hasil = json.loads(response.text)
+    hasil = _parse_gemini_json(response.text)
     action = hasil.get("action", "chat")
     query = hasil.get("query", "")
     reply = hasil.get("reply", "")
