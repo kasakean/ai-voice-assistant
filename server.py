@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+import random
 import urllib.request
 import urllib.parse
 from datetime import datetime
@@ -181,18 +182,57 @@ def _fast_local_command(prompt_text: str):
         return {"action": "chat", "query": "", "reply": reply}
 
     # Identitas & obrolan ringan
-    if re.search(r"\b(siapa kamu|kamu siapa|nama kamu siapa|siapa namamu)\b", teks_polos):
-        reply = "Saya KEAN, asisten suara AI Anda. Kita bisa ngobrol santai, tanya jawab hal simpel maupun teknis, atau saya bantu putar YouTube, cari info web, dan buat dokumen."
+    if re.search(r"\b(siapa kamu|kamu siapa|nama kamu|siapa namamu|namamu siapa|kenalkan diri)\b", teks_polos):
+        reply = "Nama saya KEAN, asisten suara AI Anda. Kita bisa ngobrol santai, tanya jawab apa saja, atau saya bantu putar YouTube, cari info web, dan buat dokumen."
         _simpan_riwayat(prompt_text, reply)
         return {"action": "chat", "query": "", "reply": reply}
 
-    if re.search(r"\b(apa kabar|gimana kabarnya|bagaimana kabarmu|lagi apa|lagi ngapain)\b", teks_polos):
-        reply = "Kabar saya baik dan sistem berjalan optimal! Kamu sendiri gimana, ada yang mau dibahas atau dikerjakan?"
+    if re.search(r"\b(siapa yang buat|siapa penciptamu|siapa pembuatmu|dibuat oleh siapa)\b", teks_polos):
+        reply = "Saya dikembangkan sebagai asisten suara pribadi berbasis AI untuk membantu aktivitas dan menemani Anda ngobrol sehari-hari."
+        _simpan_riwayat(prompt_text, reply)
+        return {"action": "chat", "query": "", "reply": reply}
+
+    if re.search(r"\b(apa kabar|gimana kabarnya|bagaimana kabarmu|lagi apa|lagi ngapain|sehat)\b", teks_polos):
+        reply = random.choice([
+            "Kabar saya baik dan sistem berjalan optimal! Kamu sendiri gimana, ada yang mau dibahas?",
+            "Saya selalu siap siaga! Lagi santai atau lagi ada kerjaan nih?",
+            "Baik banget! Senang diajak ngobrol. Ada yang lagi kepikiran hari ini?"
+        ])
+        _simpan_riwayat(prompt_text, reply)
+        return {"action": "chat", "query": "", "reply": reply}
+
+    if re.search(r"\b(bosen|bosan|gabut|ngantuk|capek|lelah)\b", teks_polos):
+        reply = random.choice([
+            "Wah, kalau lagi bosan atau capek, mau saya putarkan musik santai di YouTube atau kita ngobrol ringan aja?",
+            "Istirahat sebentar penting lho. Mau dengar lelucon singkat atau bahas topik seru biar nggak ngantuk?"
+        ])
+        _simpan_riwayat(prompt_text, reply)
+        return {"action": "chat", "query": "", "reply": reply}
+
+    if re.search(r"\b(keren|mantap|pintar|cerdas|bagus|hebat|gokil|jago)\b", teks_polos) and len(teks_polos.split()) <= 5:
+        reply = random.choice([
+            "Terima kasih! Senang bisa membantu kamu.",
+            "Siap, makasih apresiasinya! Ada lagi yang mau kita eksplor?"
+        ])
+        _simpan_riwayat(prompt_text, reply)
+        return {"action": "chat", "query": "", "reply": reply}
+
+    if re.search(r"\b(lelucon|jokes|joke|cerita lucu|humor|ngakak)\b", teks_polos):
+        reply = random.choice([
+            "Kenapa komputer nggak pernah masuk angin? Soalnya kalau kedinginan tinggal tutup Windows-nya!",
+            "Apa bedanya programmer sama kopi? Kalau kopi bikin melek, kalau programmer begadang tanpa kopi juga tetep error!",
+            "Kenapa AI nggak pernah capek dengerin curhat? Karena memori saya nggak gampang baper!"
+        ])
         _simpan_riwayat(prompt_text, reply)
         return {"action": "chat", "query": "", "reply": reply}
 
     if re.search(r"^(?:terima kasih|makasih|thanks|thank you)(?:\s+(?:kean|kian|banyak))?$", teks_polos):
         reply = "Sama-sama! Kalau ada yang mau ditanyakan atau diobrolin lagi, langsung saja ya."
+        _simpan_riwayat(prompt_text, reply)
+        return {"action": "chat", "query": "", "reply": reply}
+
+    if re.search(r"^(?:iya|ya|betul|benar|oke siap|siap|sip|paham|mengerti)$", teks_polos):
+        reply = "Siap, ada hal lain yang ingin kamu tanyakan atau bahas?"
         _simpan_riwayat(prompt_text, reply)
         return {"action": "chat", "query": "", "reply": reply}
 
@@ -316,22 +356,30 @@ def execute_command(req: CommandRequest):
                 "reply": f"Memutar {video_title or kata_kunci} di layar utama."
             }
         else:
-            # Gunakan DuckDuckGo hanya jika prompt berupa pertanyaan/pencarian nyata
-            kata_tanya = ["apa", "siapa", "kapan", "dimana", "di mana", "kenapa", "mengapa", "bagaimana", "gimana", "berapa", "jelaskan", "cari", "artinya"]
-            if any(k in teks for k in kata_tanya) or len(teks.split()) >= 4:
+            print(f"[FALLBACK ACTIVE] Gemini tidak merespons ({error_terakhir}). Mencoba pencarian/respons lokal.")
+            kata_tanya = ["apa", "siapa", "kapan", "dimana", "di mana", "kenapa", "mengapa", "bagaimana", "gimana", "berapa", "jelaskan", "cari", "artinya", "apakah", "mana"]
+            if any(k in teks for k in kata_tanya) or len(teks.split()) >= 2:
                 hasil_cari = cari_web(req.prompt)
                 if hasil_cari:
-                    ringkasan = hasil_cari[0].get("body", "")
+                    ringkasan = _clean_tts_text(hasil_cari[0].get("body", ""))
                     if ringkasan:
+                        reply = f"Berdasarkan informasi yang saya temukan: {ringkasan}"
+                        _simpan_riwayat(req.prompt, reply)
                         return {
                             "action": "chat",
                             "query": req.prompt,
-                            "reply": f"Berdasarkan informasi yang saya temukan: {ringkasan}"
+                            "reply": reply
                         }
+            reply = random.choice([
+                "Menarik juga tuh. Bisa ceritakan sedikit lebih detail maksudnya supaya saya bisa jawab lebih pas?",
+                "Saya menangkap maksudmu, tapi coba ulangi atau jelaskan sedikit lagi biar jawaban saya lebih akurat ya.",
+                "Hmm, saya butuh sedikit konteks tambahan nih. Kamu lagi bahas topik apa tepatnya?"
+            ])
+            _simpan_riwayat(req.prompt, reply)
             return {
                 "action": "chat",
                 "query": "",
-                "reply": f"Koneksi ke otak AI terkendala. Detail error: {error_terakhir[:120]}"
+                "reply": reply
             }
 
     hasil = _parse_gemini_json(response.text)
