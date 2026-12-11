@@ -462,7 +462,7 @@
             if (!isAwake && !isSpeaking) subtitleBox.style.opacity = "0";
           }, 4000);
         }
-        startAlwaysOnListening();
+        setTimeout(() => startAlwaysOnListening(), 350);
       };
 
       utterance.onend = finishSpeaking;

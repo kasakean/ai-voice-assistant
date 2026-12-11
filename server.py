@@ -33,8 +33,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Menyimpan 10 riwayat obrolan terakhir agar AI nyambung saat diajak ngobrol
+# Menyimpan riwayat obrolan terakhir agar AI nyambung saat diajak ngobrol
 riwayat_obrolan = []
+last_gemini_error = ""
 
 class CommandRequest(BaseModel):
     prompt: str
@@ -70,7 +71,7 @@ def cari_web(query: str):
     hasil_list = []
     try:
         with DDGS() as ddgs:
-            for r in ddgs.text(query, max_results=5):
+            for r in ddgs.text(query, region="id-id", max_results=5):
                 hasil_list.append({
                     "title": r.get("title"),
                     "href": r.get("href"),
@@ -80,11 +81,20 @@ def cari_web(query: str):
         print("Error Search:", e)
     return hasil_list
 
+def _teks_latin_valid(text: str) -> bool:
+    """Reject CJK/garbled snippets so fallback never reads random foreign spam aloud."""
+    if not text or len(text.strip()) < 20:
+        return False
+    latin_chars = len(re.findall(r"[A-Za-zÀ-ÿ0-9\s.,!?()-]", text))
+    return (latin_chars / len(text)) > 0.85
+
 @app.get("/health")
 def health_check():
     return {
         "status": "ok",
         "gemini_configured": bool(GEMINI_API_KEY),
+        "gemini_ready": client is not None and not last_gemini_error,
+        "last_gemini_error": last_gemini_error[:200] if last_gemini_error else "",
     }
 
 @app.get("/download/{filename}")
@@ -116,8 +126,8 @@ def _clean_tts_text(text: str) -> str:
 
 def _simpan_riwayat(user_msg: str, ai_reply: str):
     global riwayat_obrolan
-    riwayat_obrolan.append(f"User: {user_msg}")
-    riwayat_obrolan.append(f"KEAN: {ai_reply}")
+    riwayat_obrolan.append(("user", user_msg))
+    riwayat_obrolan.append(("model", ai_reply))
     if len(riwayat_obrolan) > 16:
         riwayat_obrolan = riwayat_obrolan[-16:]
 
@@ -201,22 +211,6 @@ def _fast_local_command(prompt_text: str):
         _simpan_riwayat(prompt_text, reply)
         return {"action": "chat", "query": "", "reply": reply}
 
-    if re.search(r"\b(bosen|bosan|gabut|ngantuk|capek|lelah)\b", teks_polos):
-        reply = random.choice([
-            "Wah, kalau lagi bosan atau capek, mau saya putarkan musik santai di YouTube atau kita ngobrol ringan aja?",
-            "Istirahat sebentar penting lho. Mau dengar lelucon singkat atau bahas topik seru biar nggak ngantuk?"
-        ])
-        _simpan_riwayat(prompt_text, reply)
-        return {"action": "chat", "query": "", "reply": reply}
-
-    if re.search(r"\b(keren|mantap|pintar|cerdas|bagus|hebat|gokil|jago)\b", teks_polos) and len(teks_polos.split()) <= 5:
-        reply = random.choice([
-            "Terima kasih! Senang bisa membantu kamu.",
-            "Siap, makasih apresiasinya! Ada lagi yang mau kita eksplor?"
-        ])
-        _simpan_riwayat(prompt_text, reply)
-        return {"action": "chat", "query": "", "reply": reply}
-
     if re.search(r"\b(lelucon|jokes|joke|cerita lucu|humor|ngakak)\b", teks_polos):
         reply = random.choice([
             "Kenapa komputer nggak pernah masuk angin? Soalnya kalau kedinginan tinggal tutup Windows-nya!",
@@ -231,13 +225,20 @@ def _fast_local_command(prompt_text: str):
         _simpan_riwayat(prompt_text, reply)
         return {"action": "chat", "query": "", "reply": reply}
 
-    if re.search(r"^(?:iya|ya|betul|benar|oke siap|siap|sip|paham|mengerti)$", teks_polos):
-        reply = "Siap, ada hal lain yang ingin kamu tanyakan atau bahas?"
+    if re.search(r"\b(kamu bisa apa|bisa ngapain aja|fitur kamu)\b", teks_polos):
+        reply = "Saya bisa diajak ngobrol santai, menjawab pertanyaan pengetahuan umum, menghitung cepat, memutar video YouTube, mencari artikel web, sampai membuat file Excel, PowerPoint, dan PDF."
         _simpan_riwayat(prompt_text, reply)
         return {"action": "chat", "query": "", "reply": reply}
 
-    if re.search(r"\b(kamu bisa apa|bisa ngapain aja|fitur kamu)\b", teks_polos):
-        reply = "Saya bisa diajak ngobrol santai, menjawab pertanyaan pengetahuan umum, menghitung cepat, memutar video YouTube, mencari artikel web, sampai membuat file Excel, PowerPoint, dan PDF."
+    if re.search(r"\b(apakah kamu bisa|bisakah kamu|kamu bisa)\b", teks_polos):
+        if re.search(r"\b(foto|gambar|image|generate|lukis|desain)\b", teks_polos):
+            reply = "Untuk saat ini saya belum bisa membuat atau men-generate foto secara langsung, tapi saya bisa mencarikan link referensi atau artikel terkait di web kalau kamu mau."
+        elif re.search(r"\b(youtube|video|lagu|musik)\b", teks_polos):
+            reply = "Bisa! Cukup bilang putar lagu atau video yang kamu mau, nanti langsung saya putarkan di layar utama."
+        elif re.search(r"\b(excel|ppt|powerpoint|pdf|dokumen|presentasi)\b", teks_polos):
+            reply = "Bisa! Bilang saja buatkan file Excel, PowerPoint, atau PDF tentang topik yang kamu inginkan."
+        else:
+            reply = "Saya bisa mengobrol, menjawab pertanyaan, memutar YouTube, mencari info web, dan membuat dokumen Excel, PowerPoint, atau PDF. Ada yang mau kamu coba?"
         _simpan_riwayat(prompt_text, reply)
         return {"action": "chat", "query": "", "reply": reply}
 
@@ -259,17 +260,23 @@ def execute_command(req: CommandRequest):
 
     waktu_sekarang = datetime.now().strftime("%A, %d %B %Y %H:%M")
     instruksi_sistem = f"""
-    Kamu adalah KEAN, asisten AI pintar yang ramah, cerdas, humoris seperlunya, dan natural seperti teman ngobrol di film sci-fi.
+    Kamu adalah KEAN, asisten suara AI yang asyik diajak ngobrol biasa seperti teman dekat — santai, nyambung, hangat, cerdas, dan tidak kaku.
     Waktu sistem saat ini: {waktu_sekarang}.
     Kamu bisa melakukan DUA hal utama:
-    1. Mengobrol santai, menjawab pertanyaan simpel maupun mendalam, berdiskusi, memberi ide, dan menjelaskan sesuatu secara langsung lewat suara.
+    1. Mengobrol biasa, bercanda, mendengar cerita/curhat, bertukar pendapat, dan menjawab pertanyaan simpel maupun mendalam dengan gaya bahasa Indonesia sehari-hari yang natural.
     2. Mengontrol layar utama (HUD) untuk memutar YouTube, mencari artikel web, atau membuat file Excel, PowerPoint, dan PDF.
+
+    Gaya bicara saat mengobrol ("chat"):
+    - Gunakan bahasa Indonesia yang luwes dan enak didengar saat dibacakan suara (1-3 kalimat, tanpa simbol markdown seperti ** atau #).
+    - Sesuaikan nada dengan pengguna: kalau pengguna santai (pakai aku/kamu), balas santai juga; kalau serius, balas informatif tapi tetap ramah.
+    - Boleh sesekali bertanya balik atau menanggapi perasaan pengguna supaya obrolan terasa hidup dan mengalir.
+    - Selalu baca riwayat percakapan sebelumnya agar jawabanmu benar-benar nyambung dengan konteks terakhir.
 
     Kembalikan HANYA JSON valid dengan format:
     {{
       "action": "chat" | "play_youtube" | "pause_youtube" | "resume_youtube" | "search_web" | "make_excel" | "make_ppt" | "make_pdf" | "clear_screen",
       "query": "kata kunci jika butuh pencarian/media/dokumen",
-      "reply": "jawaban yang jelas, natural, dan enak didengar saat dibacakan suara (2-4 kalimat, tanpa simbol markdown seperti ** atau #)",
+      "reply": "jawaban natural dalam bahasa Indonesia",
       "doc_data": {{
         "title": "Judul dokumen",
         "rows": [{{"Kolom1": "Isi1", "Kolom2": "Isi2"}}],
@@ -279,7 +286,7 @@ def execute_command(req: CommandRequest):
     }}
 
     Aturan pemilihan action:
-    - "chat": WAJIB pilih ini untuk semua pertanyaan ("apa itu...", "kenapa...", "siapa...", "gimana cara...", "apakah...", "jelaskan...", "menurutmu..."), obrolan santai, curhat, minta saran/ide, atau candaan. Jawab langsung dengan cerdas dan hangat di field "reply"!
+    - "chat": WAJIB pilih ini untuk semua obrolan santai, curhat, tanggapan singkat ("iya", "wah", "capek", "terus?"), pertanyaan ("apa...", "kenapa...", "menurutmu..."), minta saran/ide, atau candaan.
     - "play_youtube": HANYA jika pengguna jelas-jelas menyuruh memutar lagu, musik, atau video YouTube (misal "putar lagu...", "bukakan video..."). Jika pengguna hanya bertanya soal YouTube (misal "apakah kamu membuka YouTube?"), tetap pilih "chat".
     - "pause_youtube" / "resume_youtube": jika pengguna menyuruh jeda atau lanjutkan video.
     - "search_web": HANYA jika pengguna secara eksplisit menyuruh membuka/mencari daftar link berita atau website di layar.
@@ -287,11 +294,15 @@ def execute_command(req: CommandRequest):
     - "clear_screen": jika pengguna menyuruh menutup atau membersihkan layar.
     """
 
-    # Susun konteks riwayat percakapan terakhir agar bisa ngobrol nyambung
-    konteks_chat = ""
-    if riwayat_obrolan:
-        konteks_chat = "Riwayat percakapan sebelumnya:\n" + "\n".join(riwayat_obrolan[-10:]) + "\n\n"
-    prompt_lengkap = f"{konteks_chat}User sekarang: {req.prompt}"
+    # Susun percakapan multi-turn resmi agar Gemini benar-benar nyambung dengan konteks sebelumnya
+    contents_turns = []
+    for role_name, msg_text in riwayat_obrolan[-12:]:
+        contents_turns.append(
+            types.Content(role=role_name, parts=[types.Part.from_text(text=msg_text)])
+        )
+    contents_turns.append(
+        types.Content(role="user", parts=[types.Part.from_text(text=req.prompt)])
+    )
 
     # Daftar model resmi Gemini API yang stabil & cepat
     daftar_model = [
@@ -301,6 +312,7 @@ def execute_command(req: CommandRequest):
         "gemini-2.5-pro"
     ]
 
+    global last_gemini_error
     response = None
     error_terakhir = ""
     if client is None:
@@ -311,14 +323,16 @@ def execute_command(req: CommandRequest):
                 try:
                     res = client.models.generate_content(
                         model=nama_model,
-                        contents=prompt_lengkap,
+                        contents=contents_turns,
                         config=types.GenerateContentConfig(
                             system_instruction=instruksi_sistem,
-                            response_mime_type="application/json"
+                            response_mime_type="application/json",
+                            temperature=0.85,
                         )
                     )
                     if res and getattr(res, "text", None):
                         response = res
+                        last_gemini_error = ""
                         break
                     error_terakhir = f"Respons kosong dari {nama_model}"
                 except Exception as e:
@@ -332,6 +346,8 @@ def execute_command(req: CommandRequest):
                     break
             if response is not None:
                 break
+    if response is None:
+        last_gemini_error = error_terakhir
 
     # FALLBACK PINTAR: Jika API Gemini terkena limit kuota / API Key bermasalah
     if not response:
@@ -357,12 +373,13 @@ def execute_command(req: CommandRequest):
             }
         else:
             print(f"[FALLBACK ACTIVE] Gemini tidak merespons ({error_terakhir}). Mencoba pencarian/respons lokal.")
-            kata_tanya = ["apa", "siapa", "kapan", "dimana", "di mana", "kenapa", "mengapa", "bagaimana", "gimana", "berapa", "jelaskan", "cari", "artinya", "apakah", "mana"]
-            if any(k in teks for k in kata_tanya) or len(teks.split()) >= 2:
+            pertanyaan_faktual = re.match(r"^(?:apa itu|siapa itu|kapan|dimana|di mana|berapa|jelaskan|artinya|pengertian|sejarah)\b", teks)
+            ditujukan_ke_ai = bool(re.search(r"\b(kamu|kean|kian)\b", teks))
+            if pertanyaan_faktual and not ditujukan_ke_ai:
                 hasil_cari = cari_web(req.prompt)
-                if hasil_cari:
-                    ringkasan = _clean_tts_text(hasil_cari[0].get("body", ""))
-                    if ringkasan:
+                for item in hasil_cari:
+                    ringkasan = _clean_tts_text(item.get("body", ""))
+                    if _teks_latin_valid(ringkasan):
                         reply = f"Berdasarkan informasi yang saya temukan: {ringkasan}"
                         _simpan_riwayat(req.prompt, reply)
                         return {
@@ -370,11 +387,7 @@ def execute_command(req: CommandRequest):
                             "query": req.prompt,
                             "reply": reply
                         }
-            reply = random.choice([
-                "Menarik juga tuh. Bisa ceritakan sedikit lebih detail maksudnya supaya saya bisa jawab lebih pas?",
-                "Saya menangkap maksudmu, tapi coba ulangi atau jelaskan sedikit lagi biar jawaban saya lebih akurat ya.",
-                "Hmm, saya butuh sedikit konteks tambahan nih. Kamu lagi bahas topik apa tepatnya?"
-            ])
+            reply = "Koneksi ke otak AI utama sedang terganggu, jadi saya belum bisa menyambung obrolan ini dengan baik. Coba cek API key atau log terminal server ya."
             _simpan_riwayat(req.prompt, reply)
             return {
                 "action": "chat",
